@@ -26,6 +26,7 @@ unwrap_used = "deny"
 expect_used = "warn"
 dbg_macro = "deny"
 todo = "deny"
+field_reassign_with_default = "allow"
 
 [profile.release]
 opt-level = 3

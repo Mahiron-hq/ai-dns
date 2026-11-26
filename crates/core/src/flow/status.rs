@@ -1,0 +1,359 @@
+//! The status action: what AI-DNS has configured and whether each service opens through the
+//! system resolver right now. Changes nothing.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+
+use serde::{Deserialize, Serialize};
+
+use super::search::{
+    PROBE_DOMAIN, active_adapters, google_prefixes, read_environment, reference_answers,
+};
+use super::{Deps, StoreError};
+use crate::environment::Environment;
+use crate::evaluate::{self, Context, Verdict, check_key};
+use crate::ledger::{Applied, Ledger};
+use crate::net;
+use crate::platform::{MARK, NrptRule};
+use crate::probe::{DnsResult, ProbeError};
+use crate::services::{Mode, Service, probed};
+use crate::settings::Settings;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServiceStatus {
+    pub id: String,
+    pub name: String,
+    pub mode: Mode,
+    pub verdict: Verdict,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AdapterStatus {
+    pub name: String,
+    pub dns: Vec<IpAddr>,
+    /// Uses a smart DNS AI-DNS knows.
+    pub smart: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    pub applied: Option<Applied>,
+    pub owned_changes: usize,
+    /// The ledger could not be read.
+    pub ledger_problem: Option<String>,
+    pub adapters: Vec<AdapterStatus>,
+    pub routes: Vec<NrptRule>,
+    pub environment: Environment,
+    pub intercepted: bool,
+    pub services: Vec<ServiceStatus>,
+    pub required_failing: usize,
+}
+
+impl Status {
+    pub fn working(&self) -> usize {
+        self.services.iter().filter(|s| s.verdict.ok).count()
+    }
+}
+
+fn s(value: impl ToString) -> String {
+    value.to_string()
+}
+
+/// Turns the system resolver's answer into the shape the evaluation expects.
+pub fn system_answer(result: &Result<Vec<IpAddr>, String>) -> DnsResult {
+    match result {
+        Err(_) => DnsResult {
+            error: ProbeError::Timeout,
+            ..DnsResult::default()
+        },
+        Ok(all) => {
+            let v4: Vec<IpAddr> = all.iter().copied().filter(IpAddr::is_ipv4).collect();
+            let usable: Vec<IpAddr> = v4.iter().copied().filter(|a| net::is_public(*a)).collect();
+            let error = if !usable.is_empty() {
+                ProbeError::None
+            } else if v4.is_empty() {
+                ProbeError::EmptyAnswer
+            } else if v4.iter().all(|a| a.is_unspecified() || a.is_loopback()) {
+                ProbeError::Blackholed
+            } else {
+                ProbeError::PrivateAnswer
+            };
+            DnsResult {
+                answered: true,
+                rcode: Some(0),
+                addresses: usable,
+                rtt_ms: None,
+                error,
+            }
+        }
+    }
+}
+
+/// Checks every service through the system resolver, as applications see it.
+pub fn check_services(
+    deps: &mut Deps,
+    services: &[Service],
+    intercepted: bool,
+) -> (Vec<ServiceStatus>, Context) {
+    let probed_services: Vec<Service> = probed(services).into_iter().cloned().collect();
+    let mut domains: Vec<String> = probed_services.iter().map(|s| s.domain.clone()).collect();
+    domains.push(PROBE_DOMAIN.to_string());
+    let (reference, _) = reference_answers(deps, &domains, intercepted, &[]);
+    let names: Vec<String> = probed_services.iter().map(|s| s.domain.clone()).collect();
+    let answers = deps.network.system_resolve(&names);
+    let mut dns: HashMap<String, DnsResult> = HashMap::new();
+    for (svc, answer) in probed_services.iter().zip(&answers) {
+        let result = system_answer(answer);
+        deps.trace(format!(
+            "system dns {} -> {:?} {:?}",
+            svc.domain, result.addresses, result.error
+        ));
+        dns.insert(svc.id.clone(), result);
+    }
+    let mut context = Context {
+        services: probed_services.clone(),
+        reference,
+        https: HashMap::new(),
+        google_prefixes: google_prefixes(),
+    };
+    let requests: Vec<_> = probed_services
+        .iter()
+        .flat_map(|svc| {
+            dns.get(&svc.id)
+                .map(|a| evaluate::requests_for(svc, a))
+                .unwrap_or_default()
+        })
+        .collect();
+    for (r, result) in requests.iter().zip(deps.network.https(&requests)) {
+        context
+            .https
+            .insert(check_key(r.address, &r.host, &r.path), result);
+    }
+    let followups: Vec<_> = probed_services
+        .iter()
+        .flat_map(|svc| {
+            dns.get(&svc.id)
+                .map(|a| evaluate::followup_requests(svc, a, &context))
+                .unwrap_or_default()
+        })
+        .collect();
+    for (r, result) in followups.iter().zip(deps.network.https(&followups)) {
+        context
+            .https
+            .insert(check_key(r.address, &r.host, &r.path), result);
+    }
+    let statuses = services
+        .iter()
+        .filter(|s| s.mode != Mode::Off)
+        .map(|svc| ServiceStatus {
+            id: svc.id.clone(),
+            name: svc.name.clone(),
+            mode: svc.mode,
+            verdict: evaluate::judge(svc, &dns, &context, 0),
+        })
+        .collect();
+    (statuses, context)
+}
+
+pub fn status(
+    deps: &mut Deps,
+    settings: &Settings,
+    ledger: Result<&Ledger, &StoreError>,
+) -> Status {
+    let services = settings.service_table();
+    deps.step("Step.StatusConfig");
+    let (applied, owned, problem, known) = match ledger {
+        Ok(l) => (
+            l.applied.clone(),
+            l.records.len(),
+            None,
+            l.known_addresses.clone(),
+        ),
+        Err(e) => (None, 0, Some(e.to_string()), Vec::new()),
+    };
+    match (&applied, &problem) {
+        (_, Some(p)) => deps.warn("Status.LedgerDamaged", std::slice::from_ref(p)),
+        (Some(a), None) => deps.ok(
+            "Status.Enabled",
+            &[
+                a.time.clone(),
+                a.servers
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                a.provider.clone(),
+            ],
+        ),
+        (None, None) => deps.note("Status.NotEnabled", &[]),
+    }
+    let all = deps.platform.adapters().unwrap_or_default();
+    let mut adapters = Vec::new();
+    for a in active_adapters(&all) {
+        let smart = a.dns.iter().any(|d| known.contains(d));
+        deps.ok(
+            if smart {
+                "Status.AdapterSmart"
+            } else {
+                "Status.Adapter"
+            },
+            &[
+                a.name.clone(),
+                a.dns
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ],
+        );
+        adapters.push(AdapterStatus {
+            name: a.name,
+            dns: a.dns,
+            smart,
+        });
+    }
+    let routes: Vec<NrptRule> = deps
+        .platform
+        .nrpt_rules()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.comment == MARK)
+        .collect();
+    for r in &routes {
+        deps.note(
+            "Status.Route",
+            &[
+                r.namespaces.join(", "),
+                r.servers
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ],
+        );
+    }
+    let environment = read_environment(deps, &all, &services);
+    let intercepted = deps.network.dns_intercepted();
+    if intercepted {
+        deps.warn("Env.Intercepted", &[]);
+    }
+
+    deps.step("Step.StatusCheck");
+    let (statuses, _) = check_services(deps, &services, intercepted);
+    let mut required_failing = 0;
+    for st in &statuses {
+        let args = vec![
+            st.name.clone(),
+            format!("Mode.{}", st.mode.name()),
+            st.verdict.describe(),
+        ];
+        if st.verdict.ok && st.verdict.uncertain {
+            deps.warn("Status.Uncertain", &args);
+        } else if st.verdict.ok {
+            deps.ok("Status.Works", &args);
+        } else if st.mode == Mode::Required {
+            required_failing += 1;
+            deps.fail("Status.Fails", &args);
+        } else {
+            deps.warn("Status.Fails", &args);
+        }
+    }
+    let working = statuses.iter().filter(|s| s.verdict.ok).count();
+    if required_failing == 0 {
+        deps.ok("Status.Summary", &[s(working), s(statuses.len())]);
+    } else {
+        deps.warn("Status.SummaryRequired", &[s(required_failing)]);
+    }
+    Status {
+        applied,
+        owned_changes: owned,
+        ledger_problem: problem,
+        adapters,
+        routes,
+        environment,
+        intercepted,
+        services: statuses,
+        required_failing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow::search::tests::world;
+    use crate::flow::tests_support::deps_with;
+
+    fn ip(t: &str) -> IpAddr {
+        t.parse().unwrap()
+    }
+
+    #[test]
+    fn system_answers() {
+        assert_eq!(system_answer(&Err("x".into())).error, ProbeError::Timeout);
+        assert_eq!(system_answer(&Ok(vec![])).error, ProbeError::EmptyAnswer);
+        assert_eq!(
+            system_answer(&Ok(vec![ip("0.0.0.0")])).error,
+            ProbeError::Blackholed
+        );
+        assert_eq!(
+            system_answer(&Ok(vec![ip("10.0.0.1")])).error,
+            ProbeError::PrivateAnswer
+        );
+        let ok = system_answer(&Ok(vec![ip("2a00::1"), ip("10.0.0.1"), ip("9.1.1.1")]));
+        assert_eq!(
+            (ok.error, ok.addresses),
+            (ProbeError::None, vec![ip("9.1.1.1")])
+        );
+    }
+
+    #[test]
+    fn reports_configuration_and_services() {
+        let (platform, net) = world();
+        net.resolve("chatgpt.com", &["9.1.1.1"]);
+        net.resolve("claude.ai", &["10.0.0.1"]);
+        let mut ledger = Ledger::new("PC", "now");
+        ledger.known_addresses = vec![ip("192.168.0.1")];
+        ledger.applied = Some(Applied {
+            time: "t".into(),
+            mode: "split".into(),
+            servers: vec![ip("8.8.1.1")],
+            provider: "Alpha".into(),
+        });
+        platform.state.borrow_mut().nrpt.push(NrptRule {
+            id: "{R}".into(),
+            namespaces: vec![".chatgpt.com".into()],
+            servers: vec![ip("8.8.1.1")],
+            comment: MARK.into(),
+        });
+        platform.state.borrow_mut().nrpt.push(NrptRule {
+            id: "{C}".into(),
+            namespaces: vec![".corp".into()],
+            servers: vec![],
+            comment: "corp".into(),
+        });
+        let st = deps_with(&platform, &net, |d| {
+            status(d, &Settings::default(), Ok(&ledger))
+        });
+        assert!(st.adapters[0].smart);
+        assert_eq!(st.routes.len(), 1);
+        assert_eq!(st.required_failing, 1);
+        assert_eq!(st.working(), 1);
+        let chat = st.services.iter().find(|s| s.id == "chatgpt").unwrap();
+        assert!(chat.verdict.ok);
+        let claude = st.services.iter().find(|s| s.id == "claude").unwrap();
+        assert_eq!(claude.verdict.reason, evaluate::Reason::PrivateAnswer);
+
+        net.resolve("claude.ai", &["9.1.1.2"]);
+        net.intercepted.set(true);
+        let damaged = StoreError::Damaged("ledger.json".into(), "bad".into());
+        let st = deps_with(&platform, &net, |d| {
+            status(d, &Settings::default(), Err(&damaged))
+        });
+        assert_eq!(st.required_failing, 0);
+        assert!(st.ledger_problem.is_some() && st.intercepted);
+        let st = deps_with(&platform, &net, |d| {
+            status(d, &Settings::default(), Ok(&Ledger::new("PC", "now")))
+        });
+        assert!(st.applied.is_none() && !st.adapters[0].smart);
+    }
+}

@@ -68,6 +68,14 @@ pub struct Verdict {
 }
 
 impl Verdict {
+    /// The reason with its arguments as one nested text key, "Verdict.Region|DE".
+    pub fn describe(&self) -> String {
+        std::iter::once(self.reason.key())
+            .chain(self.args.iter().cloned())
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
     fn new(ok: bool, reason: Reason, args: &[String]) -> Self {
         Verdict {
             ok,
@@ -171,10 +179,11 @@ pub fn is_proxied(address: IpAddr, domain: &str, context: &Context) -> bool {
 }
 
 fn error_text(probe: &HttpsResult) -> String {
+    let key = format!("ProbeError.{}", probe.error.key());
     if probe.detail.is_empty() {
-        probe.error.key().to_string()
+        key
     } else {
-        format!("{}|{}", probe.error.key(), probe.detail)
+        format!("{key}|{}", probe.detail)
     }
 }
 
@@ -381,7 +390,11 @@ pub fn judge(
         return match answer.error {
             ProbeError::Blackholed => Verdict::fail(Reason::Blackholed),
             ProbeError::PrivateAnswer => Verdict::fail(Reason::PrivateAnswer),
-            e => Verdict::new(false, Reason::DnsNoAnswer, &[e.key().to_string()]),
+            e => Verdict::new(
+                false,
+                Reason::DnsNoAnswer,
+                &[format!("ProbeError.{}", e.key())],
+            ),
         };
     }
     let mut first = None;
