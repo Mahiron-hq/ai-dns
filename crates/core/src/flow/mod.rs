@@ -408,4 +408,11 @@ pub(crate) mod tests {
         u.stop.set(true);
         assert!(u.cancelled());
     }
+
+    #[test]
+    fn setting_aside_a_missing_file_does_nothing() {
+        let p = FakePlatform::windows(State::default());
+        let aside = set_aside(&p, LEDGER).unwrap();
+        assert!(aside.contains(".broken-") && p.state.borrow().files.is_empty());
+    }
 }

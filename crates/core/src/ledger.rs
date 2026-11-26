@@ -602,15 +602,11 @@ mod tests {
         });
         assert_eq!(l.records.len(), 1);
         assert!(l.records[0].pending);
-        match &l.records[0].change {
-            Change::AdapterDns {
-                before_v4, applied, ..
-            } => {
-                assert_eq!(before_v4, &vec![ip("10.0.0.53")]);
-                assert_eq!(applied, &Some(vec![ip("2.2.2.2")]));
-            }
-            other => panic!("{other:?}"),
-        }
+        assert!(matches!(
+            &l.records[0].change,
+            Change::AdapterDns { before_v4, applied, .. }
+                if before_v4 == &vec![ip("10.0.0.53")] && applied == &Some(vec![ip("2.2.2.2")])
+        ));
         l.begin(Change::Policy {
             key: "K".into(),
             name: "N".into(),
@@ -766,19 +762,13 @@ mod tests {
         let targets: Vec<String> = l.records.iter().map(|r| r.change.target()).collect();
         assert_eq!(targets.len(), 8, "{targets:?}");
         assert!(l.records.iter().all(|r| !r.pending));
-        match &l.records[0].change {
-            Change::AdapterDns {
-                name,
-                before_v4,
-                applied,
-                ..
-            } => {
-                assert_eq!(name, "Wi-Fi");
-                assert_eq!(before_v4, &vec![ip("10.0.0.53")]);
-                assert_eq!(applied.as_ref().map(Vec::len), Some(2));
-            }
-            other => panic!("{other:?}"),
-        }
+        assert!(matches!(
+            &l.records[0].change,
+            Change::AdapterDns { name, before_v4, applied, .. }
+                if name == "Wi-Fi"
+                    && before_v4 == &vec![ip("10.0.0.53")]
+                    && applied.as_ref().map(Vec::len) == Some(2)
+        ));
         assert!(
             matches!(&l.records[2].change, Change::AdapterDns { applied: Some(a), .. } if a.len() == 2)
         );

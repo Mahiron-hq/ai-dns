@@ -465,4 +465,38 @@ pub(crate) mod tests {
     fn cache_path_for(p: &FakePlatform, id: &str) -> String {
         data_file(p, &format!("cache/feed-{id}.json"))
     }
+
+    #[test]
+    fn bad_caches_are_ignored_and_write_errors_tolerated() {
+        let platform = FakePlatform::windows(State::default());
+        let path = cache_path_for(&platform, "aidns");
+        let cache = CacheFile {
+            fetched: 100,
+            content: encode_bytes(
+                br#"{"schemaVersion":1,"providers":[{"id":"evil","ipv4":["6.6.6.6"]}]}"#,
+            ),
+            signature: Some(sign(REMOTE)),
+        };
+        platform
+            .state
+            .borrow_mut()
+            .files
+            .insert(path.clone(), serde_json::to_vec(&cache).unwrap());
+        let result = deps_with(&platform, &TestNet::default(), |d| {
+            assemble(d, &Settings::default(), &options(false, true, false, 200))
+        })
+        .unwrap();
+        assert_eq!(result.feeds[0].origin, Origin::Unavailable);
+
+        platform.state.borrow_mut().write_budget = Some((path, 0));
+        let net = TestNet::default();
+        net.fetches
+            .borrow_mut()
+            .extend([ok(REMOTE), ok(sign(REMOTE).as_bytes())]);
+        let result = deps_with(&platform, &net, |d| {
+            assemble(d, &Settings::default(), &options(true, false, false, 300))
+        })
+        .unwrap();
+        assert_eq!(result.feeds[0].origin, Origin::Remote);
+    }
 }

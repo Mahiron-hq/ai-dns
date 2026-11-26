@@ -721,6 +721,18 @@ mod tests {
         });
         assert_eq!(outcome, Outcome::Success);
         assert!(reporter.has("Rollback.Reset") && reporter.has("Rollback.HostsDeleted"));
+        platform.state.borrow_mut().adapters[0].static_v4 = vec!["8.8.1.1".parse().unwrap()];
+        let (_, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            disable(
+                d,
+                Options {
+                    full: true,
+                    ..opts()
+                },
+            )
+        });
+        assert!(!reporter.has("Rollback.Reset"));
+        platform.state.borrow_mut().adapters[0].static_v4.clear();
         assert!(platform.state.borrow().adapters[0].static_v4.is_empty());
         assert_eq!(platform.state.borrow().files["hosts"], b"x\n".to_vec());
         platform.state.borrow_mut().adapters[0].static_v4 = vec!["8.8.1.1".parse().unwrap()];
@@ -746,5 +758,185 @@ mod tests {
             )
         });
         assert_eq!(outcome, Outcome::WithProblems);
+    }
+
+    #[test]
+    fn error_paths_are_reported() {
+        let mut yes = Yes;
+        assert_eq!(yes.hosts_entries(&[]), HostsChoice::Disable);
+
+        let (platform, net) = working_world();
+        platform
+            .state
+            .borrow_mut()
+            .files
+            .insert(data_file(&platform, LEDGER), b"{".to_vec());
+        platform
+            .state
+            .borrow_mut()
+            .failing
+            .push("remove_file".into());
+        let mut state = load_settings(&platform);
+        let (outcome, reporter) =
+            with(&platform, &net, &mut Yes, |d| enable(d, &mut state, opts()));
+        assert_eq!(outcome, Outcome::Failure);
+        assert!(reporter.has("Ledger.Stopped"));
+
+        let linux = FakePlatform::linux(State {
+            adapters: vec![crate::flow::search::tests::wifi()],
+            ..State::default()
+        });
+        let mut ledger = Ledger::new("PC", "now");
+        assert!(
+            !with(&linux, &net, &mut Yes, |d| {
+                assert!(!adopt_legacy(d, &mut ledger));
+                Outcome::Success
+            })
+            .1
+            .has("Legacy.Adopted")
+        );
+
+        let (platform, net) = working_world();
+        let mut settings = Settings::default();
+        settings
+            .custom_services
+            .push(crate::settings::CustomService {
+                domain: "perplexity.ai".into(),
+                mode: Mode::Required,
+            });
+        let mut state = SettingsState {
+            settings,
+            issues: vec![],
+            damage: None,
+            migrated: false,
+        };
+        platform.state.borrow_mut().write_budget =
+            Some((crate::platform::Platform::settings_path(&platform), 0));
+        let (_, reporter) = with(&platform, &net, &mut Yes, |d| enable(d, &mut state, opts()));
+        assert!(reporter.has("Settings.SaveFailed"));
+
+        let (platform, net) = working_world();
+        net.page("9.1.1.4", "gemini.google.com", "/", 200, "<html>");
+        for resolver in ["8.8.1.1", "8.8.1.2"] {
+            net.answer(resolver, "gemini.google.com", &["9.1.1.4"]);
+        }
+        net.resolve("gemini.google.com", &["9.1.1.4"]);
+        let mut state = load_settings(&platform);
+        let (outcome, reporter) =
+            with(&platform, &net, &mut Yes, |d| enable(d, &mut state, opts()));
+        assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
+        assert!(reporter.has("Verify.Uncertain"));
+
+        platform
+            .state
+            .borrow_mut()
+            .failing
+            .push("remove_nrpt".into());
+        let (outcome, reporter) = with(&platform, &TestNet::default(), &mut Yes, |d| {
+            enable(d, &mut state, opts())
+        });
+        assert_eq!(outcome, Outcome::NoResolver);
+        assert!(reporter.has("Recovery.Incomplete"));
+        platform.state.borrow_mut().failing.clear();
+
+        let (outcome, _) = with(&platform, &net, &mut Yes, |d| enable(d, &mut state, opts()));
+        assert_eq!(outcome, Outcome::Success);
+        platform
+            .state
+            .borrow_mut()
+            .failing
+            .push("remove_file".into());
+        platform.state.borrow_mut().failing.push("flush_dns".into());
+        let (outcome, reporter) = with(&platform, &net, &mut Yes, |d| disable(d, opts()));
+        assert_eq!(outcome, Outcome::WithProblems, "{:?}", reporter.events);
+        assert!(reporter.has("Apply.LedgerFailed") && reporter.has("Apply.FlushFailed"));
+    }
+
+    #[test]
+    fn disable_edge_cases() {
+        let (platform, net) = working_world();
+        let mut ledger = Ledger::new("PC", "now");
+        ledger.known_addresses = vec!["8.8.1.1".parse().unwrap()];
+        ledger.records.push(Record {
+            change: Change::Policy {
+                key: r"HKLM:\K".into(),
+                name: "N".into(),
+                before: None,
+                applied: ledger::RegValue::DWord(0),
+                created_keys: vec![],
+            },
+            pending: false,
+        });
+        save_ledger(&platform, &ledger).unwrap();
+        {
+            let mut st = platform.state.borrow_mut();
+            st.adapters[0].static_v4 = vec!["8.8.1.1".parse().unwrap()];
+            st.policies
+                .insert((r"HKLM:\K".into(), "N".into()), ledger::RegValue::DWord(5));
+        }
+        let (_, reporter) = with(&platform, &net, &mut Yes, |d| {
+            disable(
+                d,
+                Options {
+                    full: true,
+                    dry_run: true,
+                    ..opts()
+                },
+            )
+        });
+        assert!(reporter.has("DryRun.Skipped"));
+        let (_, reporter) = with(&platform, &net, &mut Yes, |d| disable(d, opts()));
+        assert!(
+            reporter.has("Rollback.ChangedSinceHint"),
+            "{:?}",
+            reporter.events
+        );
+
+        let (platform, net) = working_world();
+        {
+            let mut st = platform.state.borrow_mut();
+            st.adapters[0].id = "{00000000-0000-0000-0000-000000000001}".into();
+            st.adapters[0].static_v4 = vec!["8.8.1.1".parse().unwrap()];
+            st.files.insert("legacy/backup.json".into(), br#"{"Adapters":[{"Guid":"{00000000-0000-0000-0000-000000000001}","StaticV4":""}]}"#.to_vec());
+            st.files.insert(
+                "legacy/state.json".into(),
+                br#"{"Servers":["8.8.1.1"],"AllCandidateIps":["8.8.1.1"]}"#.to_vec(),
+            );
+            st.failing.push("remove_legacy_dir".into());
+        }
+        let (_, reporter) = with(&platform, &net, &mut Yes, |d| disable(d, opts()));
+        assert!(reporter.has("Legacy.NotRemoved"), "{:?}", reporter.events);
+    }
+
+    #[test]
+    fn rehearsal_problems_and_recovery_without_a_record() {
+        let (platform, net) = working_world();
+        platform.state.borrow_mut().failing.push("policy".into());
+        let mut state = load_settings(&platform);
+        let (outcome, _) = with(&platform, &net, &mut Yes, |d| {
+            enable(
+                d,
+                &mut state,
+                Options {
+                    dry_run: true,
+                    ..opts()
+                },
+            )
+        });
+        assert_eq!(outcome, Outcome::WithProblems);
+
+        let (platform, net) = working_world();
+        let (outcome, _) = with(&platform, &net, &mut Yes, |d| enable(d, &mut state, opts()));
+        assert_eq!(outcome, Outcome::Success);
+        platform
+            .state
+            .borrow_mut()
+            .failing
+            .push("remove_file".into());
+        let (outcome, reporter) = with(&platform, &TestNet::default(), &mut Yes, |d| {
+            enable(d, &mut state, opts())
+        });
+        assert_eq!(outcome, Outcome::NoResolver);
+        assert!(reporter.has("Apply.LedgerFailed"), "{:?}", reporter.events);
     }
 }

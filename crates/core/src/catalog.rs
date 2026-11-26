@@ -613,4 +613,11 @@ mod tests {
         assert_eq!(cache_state(h(7), h(6), h(336)), CacheState::Stale);
         assert_eq!(cache_state(h(400), h(6), h(336)), CacheState::Expired);
     }
+
+    #[test]
+    fn bad_hosts_are_dropped_with_a_note() {
+        let doc = br#"{"schemaVersion":1,"providers":[{"id":"one","hosts":["bad host!"],"ipv4":["8.8.4.4"]}]}"#;
+        let catalog = parse_catalog(doc, "test").unwrap();
+        assert!(catalog.issues.iter().any(|i| i.contains("host dropped")));
+    }
 }

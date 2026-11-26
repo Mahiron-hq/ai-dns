@@ -438,7 +438,7 @@ pub mod fake {
             "data/settings.json".into()
         }
         fn legacy_dir(&self) -> Option<String> {
-            Some("legacy".into())
+            (self.caps.kind == PlatformKind::Windows).then(|| "legacy".into())
         }
         fn remove_legacy_dir(&self) -> SysResult<()> {
             self.call("remove_legacy_dir")?;

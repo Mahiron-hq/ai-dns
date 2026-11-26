@@ -51,6 +51,11 @@ fn render(lang: Lang, key: &str, args: &[String], depth: u8) -> String {
             .join(" ");
     };
     let args: Vec<String> = args.iter().map(|a| translate_arg(lang, a, depth)).collect();
+    fill(template, &args)
+}
+
+/// Puts arguments into `{0}`, `{1}`... and appends the ones the template has no place for.
+fn fill(template: &str, args: &[String]) -> String {
     let mut out = String::new();
     let mut used = vec![false; args.len()];
     let mut chars = template.chars().peekable();
@@ -106,6 +111,17 @@ pub fn format(lang: Lang, key: &str, args: &[String]) -> String {
 
 pub fn get(lang: Lang, key: &str) -> String {
     format(lang, key, &[])
+}
+
+/// The readable names of services, by id; ids without a name (own domains) are shown as they are.
+pub fn services(lang: Lang, ids: &[String]) -> String {
+    ids.iter()
+        .map(|id| match template(lang, &format!("Service.{id}")) {
+            Some(name) => name.to_string(),
+            None => id.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn keys(lang: Lang) -> Vec<&'static str> {
@@ -183,9 +199,10 @@ mod tests {
                 if let Some(start) = source[i..].find('"') {
                     let rest = &source[i + start + 1..];
                     let key = &rest[..rest.find('"').unwrap_or(0)];
-                    if key.contains('.') && template(Lang::En, key).is_none() {
-                        missing.push(key.to_string());
-                    }
+                    missing.extend(
+                        (key.contains('.') && template(Lang::En, key).is_none())
+                            .then(|| key.to_string()),
+                    );
                 }
             }
         }
@@ -218,34 +235,50 @@ mod tests {
             "Direct",
             "BlockedStatus",
         ] {
-            if template(Lang::En, &format!("Verdict.{reason}")).is_none() {
-                missing.push(reason.into());
-            }
+            missing.extend(
+                template(Lang::En, &format!("Verdict.{reason}"))
+                    .is_none()
+                    .then(|| reason.to_string()),
+            );
         }
+        use crate::probe::ProbeError as E;
         for e in [
-            "None",
-            "Timeout",
-            "Blackholed",
-            "PrivateAnswer",
-            "EmptyAnswer",
-            "ServerFailure",
-            "Malformed",
-            "ConnectTimeout",
-            "ConnectRefused",
-            "ConnectFailed",
-            "TlsTimeout",
-            "TlsReset",
-            "TlsFailed",
-            "CertificateInvalid",
-            "CertificateRevoked",
-            "NoResponse",
-            "Stalled",
-            "BadResponse",
-            "Incomplete",
+            E::None,
+            E::Timeout,
+            E::Blackholed,
+            E::PrivateAnswer,
+            E::EmptyAnswer,
+            E::ServerFailure,
+            E::Malformed,
+            E::ConnectTimeout,
+            E::ConnectRefused,
+            E::ConnectFailed,
+            E::TlsTimeout,
+            E::TlsReset,
+            E::TlsFailed,
+            E::CertificateInvalid,
+            E::CertificateRevoked,
+            E::NoResponse,
+            E::Stalled,
+            E::BadResponse,
+            E::Incomplete,
         ] {
-            if template(Lang::En, &format!("ProbeError.{e}")).is_none() {
-                missing.push(e.into());
-            }
+            missing.extend(
+                template(Lang::En, &format!("ProbeError.{}", e.key()))
+                    .is_none()
+                    .then(|| e.key().to_string()),
+            );
+        }
+        use crate::dns::AnswerKind as A;
+        for (kind, error) in [
+            (A::Usable, E::None),
+            (A::Blackholed, E::Blackholed),
+            (A::PrivateOnly, E::PrivateAnswer),
+            (A::Empty, E::EmptyAnswer),
+            (A::ServerFailure, E::ServerFailure),
+            (A::Truncated, E::Malformed),
+        ] {
+            assert_eq!(E::from_answer(kind), error);
         }
         assert!(missing.is_empty(), "{missing:?}");
     }
@@ -283,6 +316,11 @@ mod tests {
             "x (y)"
         );
         assert_eq!(get(Lang::En, "Mode.Off"), "not checked");
+        assert_eq!(fill("{a} {1x {0}", &["v".into()]), "{a} {1x v");
+        assert_eq!(
+            services(Lang::Ru, &["code-updates".into(), "example.org".into()]),
+            "Claude Code: обновления, example.org"
+        );
         assert_eq!(Lang::from_locale("ru-RU"), Lang::Ru);
         assert_eq!(Lang::from_locale("be_BY.UTF-8"), Lang::Ru);
         assert_eq!(Lang::from_locale("de-DE"), Lang::En);

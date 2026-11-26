@@ -525,4 +525,18 @@ mod tests {
         ));
         assert!(!is_virtual_adapter("tunnel-less", "x"));
     }
+
+    #[test]
+    fn only_dpi_tools_count_as_dpi() {
+        let vpn = Environment {
+            tools: detect_tools(&[process("openvpn.exe", "")], &[]),
+            ..Environment::default()
+        };
+        assert!(!vpn.dpi_tool());
+        let dpi = Environment {
+            tools: detect_tools(&[process("spoofdpi", "")], &[]),
+            ..Environment::default()
+        };
+        assert!(dpi.dpi_tool());
+    }
 }

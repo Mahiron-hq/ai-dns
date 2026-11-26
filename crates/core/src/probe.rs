@@ -181,3 +181,14 @@ pub trait Network {
     /// port 53 is intercepted on the way (by a DPI tool or the provider).
     fn dns_intercepted(&self) -> bool;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_queries() {
+        let q = DnsQuery::udp("1.1.1.1".parse().unwrap(), "a.com");
+        assert_eq!((q.family, q.doh), (Family::V4, None));
+    }
+}

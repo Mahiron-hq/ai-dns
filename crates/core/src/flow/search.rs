@@ -743,11 +743,12 @@ fn label(services: &[Service], id: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::flow::tests_support::{TestNet, deps_with};
+    use crate::flow::tests_support::{TestNet, deps_with, ip};
     use crate::flow::{Collector, Interaction, Unattended};
     use crate::hosts::Entry;
     use crate::platform::fake::{FakePlatform, State};
     use crate::platform::{ProcessInfo, Route};
+    use crate::probe::{HttpsResult, ProbeError};
 
     pub fn wifi() -> Adapter {
         Adapter {
@@ -1090,5 +1091,160 @@ pub(crate) mod tests {
                 .err(),
             Some(SearchError::NoResolver)
         );
+    }
+
+    #[test]
+    fn every_tool_kind_feed_origin_and_pin_is_reported() {
+        let (platform, net) = world();
+        {
+            let mut state = platform.state.borrow_mut();
+            state.processes = [
+                "openvpn.exe",
+                "wireguard.exe",
+                "dnscrypt-proxy.exe",
+                "warp-svc.exe",
+            ]
+            .iter()
+            .map(|n| ProcessInfo {
+                name: (*n).into(),
+                command_line: String::new(),
+            })
+            .chain(std::iter::once(ProcessInfo {
+                name: "goodbyedpi.exe".into(),
+                command_line: "goodbyedpi --dns-addr 77.88.8.8".into(),
+            }))
+            .collect();
+            state.services = vec![crate::platform::ServiceInfo {
+                name: "GoodbyeDPI".into(),
+                running: true,
+            }];
+            state.adapters[0].dns = vec!["127.0.0.1".parse().unwrap()];
+        }
+        let mut settings = Settings::default();
+        settings.pinned_provider = "alpha".into();
+        let (result, reporter) = run_with(&platform, &net, &settings, &mut Unattended::default());
+        assert_eq!(result.unwrap().mode, ApplyMode::Split);
+        for key in [
+            "Env.Vpn",
+            "Env.DnsProxy",
+            "Env.Warp",
+            "Env.Dpi",
+            "Env.DnsRedirect",
+            "Env.LocalDns",
+            "Plan.PinnedUsed",
+        ] {
+            assert!(reporter.has(key), "{key}");
+        }
+        assert!(
+            reporter
+                .events
+                .iter()
+                .any(|e| e.key == "Env.Vpn" && e.args[0].contains(", "))
+        );
+
+        let mut deps_reporter = Collector::default();
+        let mut interaction = Unattended::default();
+        let mut deps = Deps {
+            platform: &platform,
+            network: &net,
+            reporter: &mut deps_reporter,
+            interaction: &mut interaction,
+            bundled_catalog: b"",
+            catalog_key: [0; 32],
+        };
+        let feeds = [Origin::Remote, Origin::Cache, Origin::StaleCache]
+            .into_iter()
+            .map(|origin| crate::flow::catalog::FeedResult {
+                id: "aidns",
+                origin,
+                providers: 1,
+            })
+            .collect();
+        report_feeds(
+            &mut deps,
+            &Assembled {
+                providers: Vec::new(),
+                retired: Vec::new(),
+                feeds,
+            },
+        );
+        for key in [
+            "Catalog.FeedRemote",
+            "Catalog.FeedCache",
+            "Catalog.FeedStale",
+        ] {
+            assert!(deps_reporter.has(key), "{key}");
+        }
+        let mut answers = Answers {
+            choice: RequiredChoice::Exit,
+            asked: 0,
+        };
+        assert_eq!(answers.hosts_entries(&[]), crate::flow::HostsChoice::Keep);
+        assert!(answers.confirm_changes(&[]) && !answers.damaged_ledger("x"));
+    }
+
+    #[test]
+    fn routes_follow_ups_and_uncertain_services() {
+        let (platform, net) = world();
+        net.answer("8.8.1.2", "chatgpt.com", &[]);
+        for resolver in ["8.8.1.1", "8.8.1.2"] {
+            net.answer(resolver, "gemini.google.com", &["9.1.1.4"]);
+        }
+        net.page("9.1.1.4", "gemini.google.com", "/", 200, "<html>");
+        for server in REFERENCE_RESOLVERS {
+            net.answer(server, "example.org", &["104.20.1.1"]);
+        }
+        net.answer("8.8.1.2", "example.org", &["9.1.1.3"]);
+        net.page("9.1.1.3", "example.org", "/", 200, "<html>");
+        net.page("9.1.1.3", "example.org", "/cdn-cgi/trace", 200, "loc=DE");
+        net.https
+            .borrow_mut()
+            .get_mut(&check_key(ip("9.1.1.3"), "example.org", "/"))
+            .unwrap()
+            .headers
+            .push(("server".into(), "cloudflare".into()));
+        let mut settings = Settings::default();
+        settings
+            .custom_services
+            .push(crate::settings::CustomService {
+                domain: "example.org".into(),
+                mode: Mode::Preferred,
+            });
+        let (result, reporter) = run_with(&platform, &net, &settings, &mut Unattended::default());
+        let found = result.unwrap();
+        assert_eq!(found.plan.primary.address, ip("8.8.1.1"));
+        assert!(reporter.has("Plan.Route"), "{:?}", found.plan.routes);
+        assert!(reporter.has("Plan.Uncertain"));
+        assert!(
+            net.requests
+                .borrow()
+                .iter()
+                .any(|r| r.contains("/cdn-cgi/trace") && r.contains("example.org"))
+        );
+    }
+
+    #[test]
+    fn filtered_tls_is_named_when_nothing_works() {
+        let (platform, net) = world();
+        for (address, host) in [("9.1.1.1", "chatgpt.com"), ("9.1.1.2", "claude.ai")] {
+            for path in ["/", "/cdn-cgi/trace"] {
+                net.https.borrow_mut().insert(
+                    check_key(ip(address), host, path),
+                    HttpsResult {
+                        tcp_ok: true,
+                        error: ProbeError::TlsReset,
+                        ..HttpsResult::default()
+                    },
+                );
+            }
+        }
+        let (result, reporter) = run_with(
+            &platform,
+            &net,
+            &Settings::default(),
+            &mut Unattended::default(),
+        );
+        assert_eq!(result.err(), Some(SearchError::NoResolver));
+        assert!(reporter.has("Plan.SniFiltering"));
     }
 }

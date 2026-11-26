@@ -446,10 +446,12 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
             .map(|e| e.address)
             .collect();
         let mut added = Vec::new();
-        for c in found.plan.doh_candidates(&found.candidates) {
-            let Some(template) = c.doh_template.clone() else {
-                continue;
-            };
+        for (c, template) in found
+            .plan
+            .doh_candidates(&found.candidates)
+            .into_iter()
+            .filter_map(|c| c.doh_template.clone().map(|t| (c, t)))
+        {
             if existing.contains(&c.address) {
                 continue;
             }
@@ -980,11 +982,12 @@ mod tests {
             servers: vec!["9.9.9.9".parse().unwrap()],
             provider: "Other".into(),
         });
-        let mut second = found.services[0].clone();
+        let mut second = found.services[1].clone();
         second.id = "copy".into();
+        let verdict = found.plan.primary.verdicts[&found.services[1].id].clone();
+        found.plan.primary.verdicts.insert("copy".into(), verdict);
         found.services.push(second);
-        found.candidates[0].doh_template = None;
-        found.plan.primary.doh_template = None;
+        found.plan.primary.doh_template = Some("https://dns.alpha.example/q".into());
         assert!(
             summary_lines(&found, &Settings::default())
                 .iter()
@@ -1005,11 +1008,8 @@ mod tests {
             &mut Answers(HostsChoice::Keep, true),
         );
         assert_eq!(result, Applied2::Done { problems: 0 });
-        assert!(
-            reporter.has("Apply.Hosts") && reporter.has("Apply.Route"),
-            "{:?}",
-            reporter.events.iter().map(|e| &e.key).collect::<Vec<_>>()
-        );
+        assert!(reporter.has("Apply.Hosts") && reporter.has("Apply.Route"));
+        assert!(reporter.has("Apply.Doh"));
         assert!(
             platform
                 .state
@@ -1021,6 +1021,26 @@ mod tests {
 
         let mut full = found.clone();
         full.mode = ApplyMode::Full;
+        {
+            let (platform, net) = world();
+            platform.state.borrow_mut().files.insert(
+                "hosts".into(),
+                b"0.0.0.0 chatgpt.com
+"
+                .to_vec(),
+            );
+            platform.state.borrow_mut().failing.push("set_ipv6".into());
+            platform.state.borrow_mut().write_budget = Some(("hosts".into(), 0));
+            let mut ledger = Ledger::new("PC", "now");
+            let (_, reporter) = apply_with(
+                &platform,
+                &net,
+                &full,
+                &mut ledger,
+                &mut Answers(HostsChoice::Keep, true),
+            );
+            assert!(!reporter.has("Apply.Ipv6Off") && !reporter.has("Apply.Hosts"));
+        }
         platform
             .state
             .borrow_mut()

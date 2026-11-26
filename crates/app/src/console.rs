@@ -134,7 +134,11 @@ impl ConsoleInteraction {
 
 impl Interaction for ConsoleInteraction {
     fn required_failure(&mut self, missing: &[String]) -> RequiredChoice {
-        match self.ask("Ask.Required", &[missing.join(", ")], &['1', '2', '3']) {
+        match self.ask(
+            "Ask.Required",
+            &[aidns_core::text::services(self.lang, missing)],
+            &['1', '2', '3'],
+        ) {
             Some('1') => RequiredChoice::Remove,
             Some('2') => RequiredChoice::Optional,
             _ => RequiredChoice::Exit,

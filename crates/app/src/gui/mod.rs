@@ -457,7 +457,11 @@ impl App {
         let (title, body, buttons): (String, String, Vec<(String, Answer)>) = match &question {
             Question::Required(ids) => (
                 self.t("Gui.Ask.RequiredTitle"),
-                text::format(self.lang, "Gui.Ask.Required", &[ids.join(", ")]),
+                text::format(
+                    self.lang,
+                    "Gui.Ask.Required",
+                    &[text::services(self.lang, ids)],
+                ),
                 vec![
                     (self.t("Gui.Ask.RequiredRemove"), Answer::First),
                     (self.t("Gui.Ask.RequiredOptional"), Answer::Second),

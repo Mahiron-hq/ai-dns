@@ -392,4 +392,12 @@ pub(crate) mod tests {
         assert_eq!(make(2, false, &["1.2.3.4"]).0, AnswerKind::ServerFailure);
         assert_eq!(make(0, true, &["1.2.3.4"]).0, AnswerKind::Truncated);
     }
+
+    #[test]
+    fn a_question_cut_short_is_malformed() {
+        let mut packet = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(parse_response(&packet), Err(WireError::Malformed));
+        packet.push(0);
+        assert_eq!(parse_response(&packet), Err(WireError::Malformed));
+    }
 }

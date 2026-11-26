@@ -372,4 +372,62 @@ mod tests {
         });
         assert!(st.applied.is_none() && !st.adapters[0].smart);
     }
+
+    #[test]
+    fn legacy_installs_uncertain_services_and_follow_ups() {
+        let (platform, net) = world();
+        net.resolve("chatgpt.com", &["9.1.1.1"]);
+        net.resolve("claude.ai", &["9.1.1.2"]);
+        net.resolve("gemini.google.com", &["9.1.1.4"]);
+        net.page("9.1.1.4", "gemini.google.com", "/", 200, "<html>");
+        net.resolve("example.org", &["9.1.1.3"]);
+        for server in crate::flow::search::REFERENCE_RESOLVERS {
+            net.answer(server, "example.org", &["9.1.1.3"]);
+        }
+        net.page("9.1.1.3", "example.org", "/", 200, "<html>");
+        net.page("9.1.1.3", "example.org", "/cdn-cgi/trace", 200, "loc=DE");
+        net.https
+            .borrow_mut()
+            .get_mut(&crate::evaluate::check_key(
+                ip("9.1.1.3"),
+                "example.org",
+                "/",
+            ))
+            .unwrap()
+            .headers
+            .push(("cf-ray".into(), "1".into()));
+        platform
+            .state
+            .borrow_mut()
+            .files
+            .insert("legacy/state.json".into(), b"{}".to_vec());
+        let mut settings = Settings::default();
+        settings
+            .custom_services
+            .push(crate::settings::CustomService {
+                domain: "example.org".into(),
+                mode: Mode::Preferred,
+            });
+        let mut reporter = crate::flow::Collector::default();
+        let mut interaction = crate::flow::Unattended::default();
+        let st = {
+            let mut deps = Deps {
+                platform: &platform,
+                network: &net,
+                reporter: &mut reporter,
+                interaction: &mut interaction,
+                bundled_catalog: b"",
+                catalog_key: [0; 32],
+            };
+            status(&mut deps, &settings, Ok(&Ledger::new("PC", "now")))
+        };
+        assert!(st.legacy);
+        assert!(reporter.has("Status.Legacy") && reporter.has("Status.Uncertain"));
+        assert!(
+            net.requests
+                .borrow()
+                .iter()
+                .any(|r| r.contains("/cdn-cgi/trace") && r.contains("example.org"))
+        );
+    }
 }

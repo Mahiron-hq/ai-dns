@@ -538,4 +538,55 @@ mod tests {
         });
         assert_eq!(changed.changed_since, 1);
     }
+
+    #[test]
+    fn changed_missing_and_restored_values() {
+        let p = FakePlatform::windows(State::default());
+        p.state.borrow_mut().nrpt.push(crate::platform::NrptRule {
+            id: "{R}".into(),
+            namespaces: vec![".changed".into()],
+            servers: vec![],
+            comment: crate::platform::MARK.into(),
+        });
+        p.state
+            .borrow_mut()
+            .policies
+            .insert(("HKLM:\\Q".into(), "A".into()), RegValue::DWord(0));
+        let mut l = Ledger::new("PC", "now");
+        for change in [
+            Change::Nrpt {
+                id: "{R}".into(),
+                namespaces: vec![".mine".into()],
+                servers: vec![],
+            },
+            Change::Doh {
+                address: ip("8.8.4.4"),
+                template: None,
+            },
+            Change::Policy {
+                key: "HKLM:\\Q".into(),
+                name: "A".into(),
+                before: Some(RegValue::DWord(7)),
+                applied: RegValue::DWord(0),
+                created_keys: vec![],
+            },
+            Change::Policy {
+                key: "HKLM:\\Q".into(),
+                name: "B".into(),
+                before: None,
+                applied: RegValue::DWord(0),
+                created_keys: vec![],
+            },
+        ] {
+            l.begin(change);
+        }
+        let summary = deps_with(&p, &TestNet::default(), |d| {
+            rollback(d, &mut l, &everything, false, false)
+        });
+        assert_eq!((summary.reverted, summary.changed_since), (1, 1));
+        assert_eq!(
+            p.state.borrow().policies[&("HKLM:\\Q".to_string(), "A".to_string())],
+            RegValue::DWord(7)
+        );
+    }
 }
