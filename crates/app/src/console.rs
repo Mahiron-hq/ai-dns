@@ -1,0 +1,363 @@
+//! The command line: arguments, coloured output and questions on the terminal.
+
+use std::io::{BufRead, IsTerminal, Write};
+use std::time::Instant;
+
+use aidns_core::flow::actions::Options;
+use aidns_core::flow::{Event, HostsChoice, Interaction, Level, Outcome, Reporter, RequiredChoice};
+use aidns_core::hosts::Entry;
+use aidns_core::text::{self, Lang};
+use anstyle::{AnsiColor, Style};
+use clap::{Parser, Subcommand};
+
+use crate::runner::{self, Action};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ai-dns",
+    version,
+    about = "Smart DNS for ChatGPT, Claude, Gemini and other AI services, with exact rollback."
+)]
+pub struct Cli {
+    /// Language of the messages: auto, en or ru.
+    #[arg(long, global = true)]
+    pub language: Option<String>,
+    /// Never wait for an answer; questions get their safe default.
+    #[arg(long, global = true)]
+    pub non_interactive: bool,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// Find the best smart DNS and apply it.
+    Enable {
+        /// Check and rank the resolvers without changing or writing anything.
+        #[arg(long)]
+        test_only: bool,
+        /// Do every check and log the changes instead of making them.
+        #[arg(long)]
+        dry_run: bool,
+        /// Use the bundled provider list and the cache only.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Download the provider lists again and switch only if a working resolver is found.
+    Update {
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Roll back everything AI-DNS changed.
+    Disable {
+        /// Also delete commented hosts entries and reset adapters that use a smart DNS without a record, after confirmation.
+        #[arg(long)]
+        full: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show what is configured and check every service. Changes nothing.
+    Status {
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The scheduled check: status, then a notification, or Enable when repair is switched on.
+    Check,
+    /// Write a diagnostic archive with personal details removed.
+    Report {
+        #[arg(long)]
+        output: Option<std::path::PathBuf>,
+    },
+}
+
+pub struct ConsoleReporter {
+    pub lang: Lang,
+    pub started: Instant,
+    pub quiet: bool,
+}
+
+impl Reporter for ConsoleReporter {
+    fn event(&mut self, event: Event) {
+        if self.quiet || matches!(event.level, Level::Detail | Level::Trace) {
+            return;
+        }
+        let text = text::format(self.lang, &event.key, &event.args);
+        let (prefix, color) = match event.level {
+            Level::Step => {
+                let style = Style::new().fg_color(Some(AnsiColor::Cyan.into())).bold();
+                let _ = writeln!(
+                    anstream::stdout(),
+                    "\n{style}==> {text}{style:#}  ({:.1} s)",
+                    self.started.elapsed().as_secs_f64()
+                );
+                return;
+            }
+            Level::Ok => ("[+]", AnsiColor::Green),
+            Level::Warn => ("[!]", AnsiColor::Yellow),
+            Level::Fail => ("[x]", AnsiColor::Red),
+            _ => ("   ", AnsiColor::BrightBlack),
+        };
+        let style = Style::new().fg_color(Some(color.into()));
+        let _ = writeln!(anstream::stdout(), "  {style}{prefix} {text}{style:#}");
+    }
+}
+
+/// Questions on the terminal; without one, the safe defaults of an unattended run.
+pub struct ConsoleInteraction {
+    pub lang: Lang,
+    pub interactive: bool,
+}
+
+impl ConsoleInteraction {
+    fn ask(&self, key: &str, args: &[String], choices: &[char]) -> Option<char> {
+        if !self.interactive {
+            return None;
+        }
+        let mut out = anstream::stdout();
+        let _ = writeln!(out, "\n  {}", text::format(self.lang, key, args));
+        loop {
+            let _ = write!(out, "  > ");
+            let _ = out.flush();
+            let mut line = String::new();
+            if std::io::stdin().lock().read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            if let Some(c) = line.trim().chars().next().map(|c| c.to_ascii_lowercase())
+                && choices.contains(&c)
+            {
+                return Some(c);
+            }
+        }
+    }
+}
+
+impl Interaction for ConsoleInteraction {
+    fn required_failure(&mut self, missing: &[String]) -> RequiredChoice {
+        match self.ask("Ask.Required", &[missing.join(", ")], &['1', '2', '3']) {
+            Some('1') => RequiredChoice::Remove,
+            Some('2') => RequiredChoice::Optional,
+            _ => RequiredChoice::Exit,
+        }
+    }
+
+    fn hosts_entries(&mut self, entries: &[Entry]) -> HostsChoice {
+        let lines = entries
+            .iter()
+            .map(|e| format!("    {}", e.text.trim()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        match self.ask("Ask.Hosts", &[lines], &['1', '2']) {
+            Some('1') => HostsChoice::Disable,
+            _ => HostsChoice::Keep,
+        }
+    }
+
+    fn confirm_changes(&mut self, summary: &[String]) -> bool {
+        let lines = summary
+            .iter()
+            .map(|l| format!("    {}", crate::gui::summary_line(self.lang, l)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.ask("Ask.Confirm", &[lines], &['1', '2']) == Some('1')
+    }
+
+    fn damaged_ledger(&mut self, problem: &str) -> bool {
+        self.ask("Ask.DamagedLedger", &[problem.to_string()], &['1', '2']) == Some('1')
+    }
+
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Runs the command line and returns the exit code.
+pub fn main(cli: Cli) -> i32 {
+    let platform = aidns_system::current();
+    let mut state = runner::settings(platform.as_ref());
+    let explicit = cli.language.as_deref().and_then(crate::lang::parse);
+    let lang = crate::lang::resolve(explicit, state.settings.language);
+    let interactive = !cli.non_interactive && std::io::stdin().is_terminal();
+    let mut reporter = ConsoleReporter {
+        lang,
+        started: Instant::now(),
+        quiet: false,
+    };
+    let mut interaction = ConsoleInteraction { lang, interactive };
+    let now = aidns_system::unix_now();
+    let (action, options) = match cli.command {
+        Command::Enable {
+            test_only,
+            dry_run,
+            offline,
+        } => (
+            Action::Enable,
+            Options {
+                test_only,
+                dry_run,
+                offline,
+                now,
+                ..Options::default()
+            },
+        ),
+        Command::Update { dry_run } => (
+            Action::Update,
+            Options {
+                dry_run,
+                now,
+                ..Options::default()
+            },
+        ),
+        Command::Disable { full, dry_run } => (
+            Action::Disable,
+            Options {
+                full,
+                dry_run,
+                now,
+                ..Options::default()
+            },
+        ),
+        Command::Status { json } => {
+            reporter.quiet = json;
+            (
+                Action::Status,
+                Options {
+                    now,
+                    ..Options::default()
+                },
+            )
+        }
+        Command::Check => return crate::schedule::check(platform.as_ref(), lang),
+        Command::Report { output } => {
+            return crate::report::write_report(platform.as_ref(), output, lang);
+        }
+    };
+    if action.changes_system(&options) && !crate::elevate::is_elevated() {
+        reporter.event(Event {
+            level: Level::Fail,
+            key: "Run.NotElevated".into(),
+            args: vec![],
+        });
+        return Outcome::Failure as i32;
+    }
+    if action.changes_system(&options)
+        && !options.dry_run
+        && let Err(e) = prepare(platform.as_ref())
+    {
+        reporter.event(Event {
+            level: Level::Fail,
+            key: "Run.DataDir".into(),
+            args: vec![e],
+        });
+        return Outcome::Failure as i32;
+    }
+    let network = match aidns_probe::LiveNetwork::system() {
+        Ok(n) => n,
+        Err(e) => {
+            reporter.event(Event {
+                level: Level::Fail,
+                key: "Run.Network".into(),
+                args: vec![e.to_string()],
+            });
+            return Outcome::Failure as i32;
+        }
+    };
+    let context = runner::Context {
+        platform: platform.as_ref(),
+        network: &network,
+        lang,
+    };
+    let result = runner::run(
+        action,
+        options,
+        &context,
+        &mut reporter,
+        &mut interaction,
+        &mut state,
+    );
+    if let (Command::Status { json: true }, Some(status)) = (&cli.command, &result.status) {
+        let _ = writeln!(
+            anstream::stdout(),
+            "{}",
+            serde_json::to_string_pretty(status).unwrap_or_default()
+        );
+    }
+    result.outcome as i32
+}
+
+/// Creates the data directory with its permissions before a run that writes to it.
+pub fn prepare(platform: &dyn aidns_core::platform::Platform) -> Result<(), String> {
+    let _ = platform;
+    #[cfg(windows)]
+    {
+        aidns_system::windows::WindowsPlatform::new()
+            .prepare_data_dir()
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        aidns_system::linux::LinuxPlatform::new()
+            .prepare_data_dir()
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn arguments() {
+        Cli::command().debug_assert();
+        let cli =
+            Cli::try_parse_from(["ai-dns", "--language", "ru", "enable", "--test-only"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Enable {
+                test_only: true,
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["ai-dns", "status", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["ai-dns", "frobnicate"]).is_err());
+    }
+
+    #[test]
+    fn unattended_console_answers_safely() {
+        let mut i = ConsoleInteraction {
+            lang: Lang::En,
+            interactive: false,
+        };
+        assert_eq!(i.required_failure(&["claude".into()]), RequiredChoice::Exit);
+        assert_eq!(i.hosts_entries(&[]), HostsChoice::Keep);
+        assert!(!i.confirm_changes(&["policies".into()]));
+        assert!(!i.damaged_ledger("x"));
+        assert!(!i.cancelled());
+        let mut r = ConsoleReporter {
+            lang: Lang::En,
+            started: Instant::now(),
+            quiet: false,
+        };
+        for level in [
+            Level::Step,
+            Level::Ok,
+            Level::Warn,
+            Level::Fail,
+            Level::Note,
+            Level::Detail,
+        ] {
+            r.event(Event {
+                level,
+                key: "Rollback.Done".into(),
+                args: vec!["1".into()],
+            });
+        }
+        r.quiet = true;
+        r.event(Event {
+            level: Level::Ok,
+            key: "x".into(),
+            args: vec![],
+        });
+    }
+}

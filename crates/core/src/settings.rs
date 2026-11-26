@@ -712,7 +712,7 @@ mod tests {
             HostsPolicy::Disable
         );
         let table = s.service_table();
-        assert_eq!(table.len(), 10);
+        assert_eq!(table.len(), 14);
         s.set_mode("custom-perplexity.ai", Mode::Off);
         s.set_mode("gemini", Mode::Required);
         assert_eq!(s.custom_services[0].mode, Mode::Off);

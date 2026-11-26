@@ -150,7 +150,8 @@ pub fn read_environment(
             }
         }
     }
-    for tool in env.tools.clone() {
+    let mut grouped: Vec<(&str, Vec<String>)> = Vec::new();
+    for tool in &env.tools {
         let key = match tool.kind {
             ToolKind::Zapret | ToolKind::GoodbyeDpi | ToolKind::ByeDpi | ToolKind::SpoofDpi => {
                 "Env.Dpi"
@@ -159,10 +160,16 @@ pub fn read_environment(
             ToolKind::DnsProxy => "Env.DnsProxy",
             ToolKind::Warp => "Env.Warp",
         };
-        deps.warn(key, std::slice::from_ref(&tool.name));
-        if tool.redirects_dns {
-            deps.warn("Env.DnsRedirect", std::slice::from_ref(&tool.name));
+        match grouped.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, names)) => names.push(tool.name.clone()),
+            None => grouped.push((key, vec![tool.name.clone()])),
         }
+    }
+    for (key, names) in grouped {
+        deps.warn(key, &[names.join(", ")]);
+    }
+    for tool in env.tools.iter().filter(|t| t.redirects_dns) {
+        deps.warn("Env.DnsRedirect", std::slice::from_ref(&tool.name));
     }
     for (file, domains) in env.hostlist_overlap.clone() {
         deps.warn("Env.Hostlist", &[file, domains.join(", ")]);
@@ -581,7 +588,7 @@ pub fn search(
     for c in &alive {
         let marks: Vec<String> = gating(&services)
             .iter()
-            .map(|svc| format!("{}{}", svc.name, if c.works(&svc.id) { "+" } else { "-" }))
+            .map(|svc| format!("{}{}", svc.id, if c.works(&svc.id) { "+" } else { "-" }))
             .collect();
         deps.detail(
             "Probe.Row",

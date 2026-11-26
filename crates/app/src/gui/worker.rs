@@ -1,0 +1,219 @@
+//! Runs actions on a background thread and connects their questions and events to the window.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+
+use aidns_core::flow::actions::Options;
+use aidns_core::flow::status::Status;
+use aidns_core::flow::{Event, HostsChoice, Interaction, Outcome, Reporter, RequiredChoice};
+use aidns_core::hosts::Entry;
+use aidns_core::text::Lang;
+
+use crate::runner::{self, Action, Context};
+
+/// A question the window must answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Question {
+    Required(Vec<String>),
+    Hosts(Vec<String>),
+    Confirm(Vec<String>),
+    DamagedLedger(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    First,
+    Second,
+    Third,
+}
+
+pub enum Message {
+    Event(Event),
+    Ask(Question, Sender<Answer>),
+    Done {
+        outcome: Outcome,
+        status: Option<Box<Status>>,
+        log: Option<String>,
+    },
+}
+
+struct ChannelReporter(Sender<Message>);
+
+impl Reporter for ChannelReporter {
+    fn event(&mut self, event: Event) {
+        let _ = self.0.send(Message::Event(event));
+    }
+}
+
+pub struct ChannelInteraction {
+    pub sender: Sender<Message>,
+    pub stop: Arc<AtomicBool>,
+}
+
+impl ChannelInteraction {
+    fn ask(&self, question: Question) -> Option<Answer> {
+        let (reply, answer) = channel();
+        self.sender.send(Message::Ask(question, reply)).ok()?;
+        answer.recv().ok()
+    }
+}
+
+impl Interaction for ChannelInteraction {
+    fn required_failure(&mut self, missing: &[String]) -> RequiredChoice {
+        match self.ask(Question::Required(missing.to_vec())) {
+            Some(Answer::First) => RequiredChoice::Remove,
+            Some(Answer::Second) => RequiredChoice::Optional,
+            _ => RequiredChoice::Exit,
+        }
+    }
+
+    fn hosts_entries(&mut self, entries: &[Entry]) -> HostsChoice {
+        match self.ask(Question::Hosts(
+            entries.iter().map(|e| e.text.trim().to_string()).collect(),
+        )) {
+            Some(Answer::First) => HostsChoice::Disable,
+            _ => HostsChoice::Keep,
+        }
+    }
+
+    fn confirm_changes(&mut self, summary: &[String]) -> bool {
+        self.ask(Question::Confirm(summary.to_vec())) == Some(Answer::First)
+    }
+
+    fn damaged_ledger(&mut self, problem: &str) -> bool {
+        self.ask(Question::DamagedLedger(problem.to_string())) == Some(Answer::First)
+    }
+
+    fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+pub struct Job {
+    pub action: Action,
+    pub receiver: Receiver<Message>,
+    pub stop: Arc<AtomicBool>,
+}
+
+/// Starts an action; the window polls `receiver` every frame.
+pub fn start(
+    action: Action,
+    options: Options,
+    lang: Lang,
+    repaint: impl Fn() + Send + 'static,
+) -> Job {
+    let (sender, receiver) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_for_run = stop.clone();
+    thread::spawn(move || {
+        let platform = aidns_system::current();
+        let mut reporter = ChannelReporter(sender.clone());
+        let mut interaction = ChannelInteraction {
+            sender: sender.clone(),
+            stop: stop_for_run,
+        };
+        if action.changes_system(&options)
+            && !options.dry_run
+            && let Err(e) = crate::console::prepare(platform.as_ref())
+        {
+            reporter.event(Event {
+                level: aidns_core::flow::Level::Fail,
+                key: "Run.DataDir".into(),
+                args: vec![e],
+            });
+            let _ = sender.send(Message::Done {
+                outcome: Outcome::Failure,
+                status: None,
+                log: None,
+            });
+            repaint();
+            return;
+        }
+        let network = match aidns_probe::LiveNetwork::system() {
+            Ok(n) => n,
+            Err(e) => {
+                reporter.event(Event {
+                    level: aidns_core::flow::Level::Fail,
+                    key: "Run.Network".into(),
+                    args: vec![e.to_string()],
+                });
+                let _ = sender.send(Message::Done {
+                    outcome: Outcome::Failure,
+                    status: None,
+                    log: None,
+                });
+                repaint();
+                return;
+            }
+        };
+        let mut state = runner::settings(platform.as_ref());
+        let context = Context {
+            platform: platform.as_ref(),
+            network: &network,
+            lang,
+        };
+        let result = runner::run(
+            action,
+            options,
+            &context,
+            &mut reporter,
+            &mut interaction,
+            &mut state,
+        );
+        let _ = sender.send(Message::Done {
+            outcome: result.outcome,
+            status: result.status.map(Box::new),
+            log: result.log.map(|p| p.to_string_lossy().into_owned()),
+        });
+        repaint();
+    });
+    Job {
+        action,
+        receiver,
+        stop,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn questions_travel_both_ways() {
+        let (sender, receiver) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut interaction = ChannelInteraction {
+            sender,
+            stop: stop.clone(),
+        };
+        let answerer = thread::spawn(move || {
+            let answers = [Answer::First, Answer::Second, Answer::First, Answer::Second];
+            for answer in answers {
+                if let Ok(Message::Ask(_, reply)) = receiver.recv() {
+                    let _ = reply.send(answer);
+                }
+            }
+        });
+        assert_eq!(
+            interaction.required_failure(&["claude".into()]),
+            RequiredChoice::Remove
+        );
+        assert_eq!(interaction.hosts_entries(&[]), HostsChoice::Keep);
+        assert!(interaction.confirm_changes(&[]));
+        assert!(!interaction.damaged_ledger("x"));
+        answerer.join().unwrap();
+        assert_eq!(interaction.required_failure(&[]), RequiredChoice::Exit);
+        assert!(!interaction.cancelled());
+        stop.store(true, Ordering::Relaxed);
+        assert!(interaction.cancelled());
+        let (s, r) = channel();
+        ChannelReporter(s).event(Event {
+            level: aidns_core::flow::Level::Ok,
+            key: "K".into(),
+            args: vec![],
+        });
+        assert!(matches!(r.recv(), Ok(Message::Event(_))));
+    }
+}

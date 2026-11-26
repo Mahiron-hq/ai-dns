@@ -47,6 +47,8 @@ pub struct Status {
     pub intercepted: bool,
     pub services: Vec<ServiceStatus>,
     pub required_failing: usize,
+    /// AI-DNS 2.x or 3.x has changed this system and 4.0 has not taken over yet.
+    pub legacy: bool,
 }
 
 impl Status {
@@ -171,6 +173,19 @@ pub fn status(
         ),
         Err(e) => (None, 0, Some(e.to_string()), Vec::new()),
     };
+    let legacy = owned == 0
+        && deps.platform.legacy_dir().is_some_and(|dir| {
+            ["backup.json", "state.json"].iter().any(|f| {
+                deps.platform
+                    .read_file(&format!("{dir}/{f}"))
+                    .ok()
+                    .flatten()
+                    .is_some()
+            })
+        });
+    if legacy {
+        deps.warn("Status.Legacy", &[]);
+    }
     match (&applied, &problem) {
         (_, Some(p)) => deps.warn("Status.LedgerDamaged", std::slice::from_ref(p)),
         (Some(a), None) => deps.ok(
@@ -274,6 +289,7 @@ pub fn status(
         intercepted,
         services: statuses,
         required_failing,
+        legacy,
     }
 }
 

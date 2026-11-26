@@ -1,0 +1,738 @@
+//! The window: one status card, one big button, settings in two levels and a first-run guide.
+
+mod settings_view;
+pub mod worker;
+
+use std::time::Duration;
+
+use aidns_core::flow::actions::Options;
+use aidns_core::flow::status::Status;
+use aidns_core::flow::{Event, Level, Outcome};
+use aidns_core::text::{self, Lang};
+use eframe::egui::{self, Align2, Color32, RichText};
+
+use crate::runner::{self, Action};
+use worker::{Answer, Job, Message, Question};
+
+pub const GREEN: Color32 = Color32::from_rgb(46, 160, 67);
+pub const RED: Color32 = Color32::from_rgb(207, 34, 46);
+pub const AMBER: Color32 = Color32::from_rgb(191, 135, 0);
+pub const GREY: Color32 = Color32::from_rgb(110, 118, 129);
+
+pub const ACCENT: Color32 = Color32::from_rgb(31, 111, 235);
+
+/// Larger text and roomier controls than the egui defaults, for people who do not use such tools daily.
+pub fn apply_style(ctx: &egui::Context) {
+    ctx.style_mut(|style| {
+        use egui::{FontId, TextStyle};
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::proportional(16.0));
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(16.0));
+        style
+            .text_styles
+            .insert(TextStyle::Small, FontId::proportional(13.0));
+        style
+            .text_styles
+            .insert(TextStyle::Heading, FontId::proportional(22.0));
+        style.spacing.button_padding = egui::vec2(14.0, 8.0);
+        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+    });
+}
+
+/// The main action of a screen: filled with the accent colour.
+pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool, size: egui::Vec2) -> bool {
+    let button = egui::Button::new(
+        RichText::new(label)
+            .size(18.0)
+            .strong()
+            .color(Color32::WHITE),
+    )
+    .fill(ACCENT)
+    .corner_radius(8)
+    .min_size(size);
+    ui.add_enabled(enabled, button).clicked()
+}
+
+/// One line of the change summary in the user's language.
+pub fn summary_line(lang: Lang, line: &str) -> String {
+    let parts: Vec<String> = line.split('|').map(str::to_string).collect();
+    let key = match parts[0].as_str() {
+        "dns" => "Gui.Summary.Dns",
+        "split" => "Gui.Summary.Split",
+        "route" => "Gui.Summary.Route",
+        "policies" => "Gui.Summary.Policies",
+        "reset" => "Gui.Summary.Reset",
+        _ => return line.to_string(),
+    };
+    text::format(lang, key, &parts[1..])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Guide(u8),
+    Main,
+    Settings,
+}
+
+pub struct App {
+    lang: Lang,
+    screen: Screen,
+    job: Option<Job>,
+    events: Vec<Event>,
+    steps: Vec<String>,
+    question: Option<(Question, std::sync::mpsc::Sender<Answer>)>,
+    status: Option<Status>,
+    last_outcome: Option<Outcome>,
+    last_action: Option<Action>,
+    last_log: Option<String>,
+    settings: settings_view::SettingsView,
+    show_details: bool,
+}
+
+impl App {
+    pub fn new(lang: Lang, first_run: bool) -> App {
+        App {
+            lang,
+            screen: if first_run {
+                Screen::Guide(0)
+            } else {
+                Screen::Main
+            },
+            job: None,
+            events: Vec::new(),
+            steps: Vec::new(),
+            question: None,
+            status: None,
+            last_outcome: None,
+            last_action: None,
+            last_log: None,
+            settings: settings_view::SettingsView::load(),
+            show_details: false,
+        }
+    }
+
+    fn t(&self, key: &str) -> String {
+        text::get(self.lang, key)
+    }
+
+    fn start(&mut self, ctx: &egui::Context, action: Action, options: Options) {
+        if self.job.is_some() {
+            return;
+        }
+        self.events.clear();
+        self.steps.clear();
+        self.last_outcome = None;
+        let repaint = ctx.clone();
+        self.job = Some(worker::start(
+            action,
+            Options {
+                now: aidns_system::unix_now(),
+                ..options
+            },
+            self.lang,
+            move || repaint.request_repaint(),
+        ));
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.job else { return };
+        let mut finished = None;
+        while let Ok(message) = job.receiver.try_recv() {
+            match message {
+                Message::Event(event) => {
+                    if event.level == Level::Step {
+                        self.steps
+                            .push(text::format(self.lang, &event.key, &event.args));
+                    }
+                    self.events.push(event);
+                }
+                Message::Ask(question, reply) => self.question = Some((question, reply)),
+                Message::Done {
+                    outcome,
+                    status,
+                    log,
+                } => finished = Some((outcome, status, log, job.action)),
+            }
+        }
+        if let Some((outcome, status, log, action)) = finished {
+            self.job = None;
+            self.last_outcome = Some(outcome);
+            self.last_action = Some(action);
+            self.last_log = log;
+            if let Some(s) = status {
+                self.status = Some(*s);
+            } else if action != Action::Status {
+                self.start(ctx, Action::Status, Options::default());
+            }
+        }
+        if self.job.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+    }
+
+    fn card(&self, ui: &mut egui::Ui) {
+        let (color, title, body) = match &self.status {
+            None => (GREY, self.t("Gui.Card.Checking"), String::new()),
+            Some(s) if s.legacy => (AMBER, self.t("Gui.Card.Legacy"), self.t("Status.Legacy")),
+            Some(s) if s.applied.is_none() => {
+                (GREY, self.t("Gui.Card.Off"), self.t("Gui.Card.OffHint"))
+            }
+            Some(s) if s.required_failing > 0 => {
+                let failing: Vec<String> = s
+                    .services
+                    .iter()
+                    .filter(|x| !x.verdict.ok && x.mode == aidns_core::services::Mode::Required)
+                    .map(|x| text::get(self.lang, &x.name))
+                    .collect();
+                (
+                    RED,
+                    text::format(self.lang, "Gui.Card.Broken", &[failing.join(", ")]),
+                    self.t("Gui.Card.BrokenHint"),
+                )
+            }
+            Some(s) => {
+                let working: Vec<String> = s
+                    .services
+                    .iter()
+                    .filter(|x| {
+                        x.verdict.ok
+                            && !x.verdict.uncertain
+                            && x.mode != aidns_core::services::Mode::Off
+                    })
+                    .map(|x| text::get(self.lang, &x.name))
+                    .collect();
+                let uncertain: Vec<String> = s
+                    .services
+                    .iter()
+                    .filter(|x| x.verdict.ok && x.verdict.uncertain)
+                    .map(|x| text::get(self.lang, &x.name))
+                    .collect();
+                let provider = s
+                    .applied
+                    .as_ref()
+                    .map(|a| a.provider.clone())
+                    .unwrap_or_default();
+                let mut body = text::format(self.lang, "Gui.Card.Through", &[provider]);
+                if !uncertain.is_empty() {
+                    body.push('\n');
+                    body.push_str(&text::format(
+                        self.lang,
+                        "Gui.Card.Uncertain",
+                        &[uncertain.join(", ")],
+                    ));
+                }
+                (
+                    GREEN,
+                    text::format(self.lang, "Gui.Card.Works", &[working.join(", ")]),
+                    body,
+                )
+            }
+        };
+        egui::Frame::new()
+            .fill(color)
+            .corner_radius(10)
+            .inner_margin(18)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(title)
+                        .size(20.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                );
+                if !body.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(body).size(14.0).color(Color32::WHITE));
+                }
+            });
+    }
+
+    fn main_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.card(ui);
+        ui.add_space(16.0);
+        let enabled = self.status.as_ref().is_some_and(|s| s.applied.is_some());
+        let legacy = self.status.as_ref().is_some_and(|s| s.legacy);
+        let busy = self.job.is_some();
+        ui.vertical_centered(|ui| {
+            let label = if enabled {
+                self.t("Gui.Button.Disable")
+            } else {
+                self.t("Gui.Button.Enable")
+            };
+            if primary(ui, &label, !busy, egui::vec2(280.0, 56.0)) {
+                self.start(
+                    ctx,
+                    if enabled {
+                        Action::Disable
+                    } else {
+                        Action::Enable
+                    },
+                    Options::default(),
+                );
+            }
+            if legacy
+                && ui
+                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.DisableLegacy")))
+                    .clicked()
+            {
+                self.start(ctx, Action::Disable, Options::default());
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space((ui.available_width() - 300.0).max(0.0) / 2.0);
+                if ui
+                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.Check")))
+                    .clicked()
+                {
+                    self.start(ctx, Action::Status, Options::default());
+                }
+                if ui
+                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.Update")))
+                    .clicked()
+                {
+                    self.start(ctx, Action::Update, Options::default());
+                }
+                if ui
+                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.Settings")))
+                    .clicked()
+                {
+                    self.settings = settings_view::SettingsView::load();
+                    self.screen = Screen::Settings;
+                }
+            });
+        });
+        ui.add_space(12.0);
+        if busy {
+            self.progress(ui);
+        } else if let Some(outcome) = self.last_outcome {
+            let (key, color) = match outcome {
+                Outcome::Success => ("Gui.Outcome.Success", GREEN),
+                Outcome::WithProblems => ("Gui.Outcome.Problems", AMBER),
+                Outcome::NoResolver => ("Gui.Outcome.NoResolver", RED),
+                Outcome::Cancelled => ("Gui.Outcome.Cancelled", GREY),
+                Outcome::Busy => ("Gui.Outcome.Busy", AMBER),
+                Outcome::Failure | Outcome::Interrupted => ("Gui.Outcome.Failure", RED),
+            };
+            let checked_only = self.last_action == Some(Action::Status);
+            if !checked_only {
+                ui.label(RichText::new(self.t(key)).color(color));
+            }
+            let important: Vec<&Event> = self
+                .events
+                .iter()
+                .filter(|e| {
+                    matches!(e.level, Level::Fail | Level::Warn) && e.key != "Status.Legacy"
+                })
+                .take(4)
+                .collect();
+            for e in important {
+                ui.label(
+                    RichText::new(text::format(self.lang, &e.key, &e.args))
+                        .small()
+                        .color(if e.level == Level::Fail { RED } else { AMBER }),
+                );
+            }
+        }
+        ui.add_space(8.0);
+        let toggle = if self.show_details {
+            self.t("Gui.Details.Hide")
+        } else {
+            self.t("Gui.Details.Show")
+        };
+        if ui.link(toggle).clicked() {
+            self.show_details = !self.show_details;
+        }
+        if self.show_details {
+            self.details(ui);
+        }
+    }
+
+    fn progress(&mut self, ui: &mut egui::Ui) {
+        for (i, step) in self.steps.iter().enumerate() {
+            let last = i + 1 == self.steps.len();
+            ui.horizontal(|ui| {
+                if last {
+                    ui.spinner();
+                } else {
+                    ui.label(RichText::new("✔").color(GREEN));
+                }
+                ui.label(step);
+            });
+        }
+        if let Some(job) = &self.job
+            && ui.button(self.t("Gui.Button.Stop")).clicked()
+        {
+            job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn details(&self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .max_height(260.0)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for e in self.events.iter().filter(|e| e.level != Level::Trace) {
+                    let color = match e.level {
+                        Level::Ok => GREEN,
+                        Level::Warn => AMBER,
+                        Level::Fail => RED,
+                        Level::Step => Color32::from_rgb(9, 105, 218),
+                        _ => GREY,
+                    };
+                    ui.label(
+                        RichText::new(text::format(self.lang, &e.key, &e.args))
+                            .small()
+                            .color(color),
+                    );
+                }
+                if let Some(log) = &self.last_log {
+                    ui.label(
+                        RichText::new(text::format(
+                            self.lang,
+                            "Run.Log",
+                            std::slice::from_ref(log),
+                        ))
+                        .small()
+                        .color(GREY),
+                    );
+                }
+            });
+    }
+
+    fn dialog(&mut self, ctx: &egui::Context) {
+        let Some((question, reply)) = self.question.clone() else {
+            return;
+        };
+        let (title, body, buttons): (String, String, Vec<(String, Answer)>) = match &question {
+            Question::Required(ids) => (
+                self.t("Gui.Ask.RequiredTitle"),
+                text::format(self.lang, "Gui.Ask.Required", &[ids.join(", ")]),
+                vec![
+                    (self.t("Gui.Ask.RequiredRemove"), Answer::First),
+                    (self.t("Gui.Ask.RequiredOptional"), Answer::Second),
+                    (self.t("Gui.Ask.Stop"), Answer::Third),
+                ],
+            ),
+            Question::Hosts(lines) => (
+                self.t("Gui.Ask.HostsTitle"),
+                text::format(self.lang, "Gui.Ask.Hosts", &[lines.join("\n")]),
+                vec![
+                    (self.t("Gui.Ask.HostsDisable"), Answer::First),
+                    (self.t("Gui.Ask.HostsKeep"), Answer::Second),
+                ],
+            ),
+            Question::Confirm(lines) => (
+                self.t("Gui.Ask.ConfirmTitle"),
+                lines
+                    .iter()
+                    .map(|l| format!("• {}", summary_line(self.lang, l)))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                vec![
+                    (self.t("Gui.Ask.Apply"), Answer::First),
+                    (self.t("Gui.Ask.Cancel"), Answer::Second),
+                ],
+            ),
+            Question::DamagedLedger(problem) => (
+                self.t("Gui.Ask.LedgerTitle"),
+                text::format(self.lang, "Gui.Ask.Ledger", std::slice::from_ref(problem)),
+                vec![
+                    (self.t("Gui.Ask.LedgerNew"), Answer::First),
+                    (self.t("Gui.Ask.Stop"), Answer::Second),
+                ],
+            ),
+        };
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(440.0);
+                ui.label(body);
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (label, answer) in buttons {
+                        if ui.button(label).clicked() {
+                            let _ = reply.send(answer);
+                            self.question = None;
+                        }
+                    }
+                });
+            });
+    }
+
+    fn guide(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, page: u8) {
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(text::format(
+                self.lang,
+                "Gui.Guide.Step",
+                &[(page + 1).to_string(), "3".into()],
+            ))
+            .color(GREY),
+        );
+        ui.heading(self.t(&format!("Gui.Guide.Title{page}")));
+        ui.add_space(6.0);
+        ui.label(self.t(&format!("Gui.Guide.Text{page}")));
+        ui.add_space(12.0);
+        if page == 1 {
+            self.settings.service_modes(ui, self.lang, true);
+        }
+        ui.add_space(20.0);
+        ui.horizontal(|ui| {
+            if page < 2 {
+                if primary(ui, &self.t("Gui.Guide.Next"), true, egui::vec2(160.0, 44.0)) {
+                    self.screen = Screen::Guide(page + 1);
+                }
+            } else {
+                if primary(
+                    ui,
+                    &self.t("Gui.Button.Enable"),
+                    true,
+                    egui::vec2(200.0, 44.0),
+                ) {
+                    self.settings.save();
+                    self.screen = Screen::Main;
+                    self.start(ctx, Action::Enable, Options::default());
+                }
+                if ui.button(self.t("Gui.Guide.Later")).clicked() {
+                    self.settings.save();
+                    self.screen = Screen::Main;
+                    self.start(ctx, Action::Status, Options::default());
+                }
+            }
+            if page > 0 && ui.button(self.t("Gui.Guide.Back")).clicked() {
+                self.screen = Screen::Guide(page - 1);
+            }
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll(ctx);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("AI-DNS").size(24.0).strong());
+                    ui.label(RichText::new(crate::config::VERSION).color(GREY));
+                });
+                ui.add_space(6.0);
+                match self.screen {
+                    Screen::Guide(page) => self.guide(ui, ctx, page),
+                    Screen::Main => self.main_screen(ui, ctx),
+                    Screen::Settings => {
+                        let lang_before = self.settings.state.settings.language;
+                        if self.settings.show(ui, self.lang) {
+                            self.screen = Screen::Main;
+                        }
+                        if self.settings.state.settings.language != lang_before {
+                            self.lang =
+                                crate::lang::resolve(None, self.settings.state.settings.language);
+                        }
+                    }
+                }
+            });
+        self.dialog(ctx);
+    }
+}
+
+fn icon() -> egui::IconData {
+    let bytes = include_bytes!("../../assets/icon-64.rgba");
+    egui::IconData {
+        rgba: bytes.to_vec(),
+        width: 64,
+        height: 64,
+    }
+}
+
+/// Opens the main window.
+pub fn run_window() -> i32 {
+    let platform = aidns_system::current();
+    let state = runner::settings(platform.as_ref());
+    let lang = crate::lang::resolve(None, state.settings.language);
+    let first_run = platform
+        .read_file(&platform.settings_path())
+        .ok()
+        .flatten()
+        .is_none()
+        && aidns_core::flow::load_ledger(platform.as_ref()).is_ok_and(|l| l.is_empty());
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("AI-DNS")
+            .with_inner_size([560.0, 640.0])
+            .with_min_inner_size([440.0, 480.0])
+            .with_icon(icon()),
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "AI-DNS",
+        options,
+        Box::new(move |cc| {
+            apply_style(&cc.egui_ctx);
+            let mut app = App::new(lang, first_run);
+            if !first_run {
+                app.start(&cc.egui_ctx, Action::Status, Options::default());
+            }
+            Ok(Box::new(app))
+        }),
+    );
+    if result.is_ok() { 0 } else { 1 }
+}
+
+/// The small window of the scheduled check, with a way to stop it and switch the checks off.
+pub fn run_background_check() -> i32 {
+    let platform = aidns_system::current();
+    let state = runner::settings(platform.as_ref());
+    let lang = crate::lang::resolve(None, state.settings.language);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("AI-DNS")
+            .with_inner_size([420.0, 170.0])
+            .with_always_on_top()
+            .with_resizable(false)
+            .with_icon(icon()),
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "AI-DNS check",
+        options,
+        Box::new(move |cc| {
+            apply_style(&cc.egui_ctx);
+            Ok(Box::new(BackgroundCheck::new(lang)))
+        }),
+    );
+    if result.is_ok() { 0 } else { 1 }
+}
+
+struct BackgroundCheck {
+    lang: Lang,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    result: std::sync::mpsc::Receiver<crate::schedule::CheckResult>,
+    done: Option<crate::schedule::CheckResult>,
+    turned_off: bool,
+}
+
+impl BackgroundCheck {
+    fn new(lang: Lang) -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (sender, result) = std::sync::mpsc::channel();
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            let platform = aidns_system::current();
+            let outcome = match aidns_probe::LiveNetwork::system() {
+                Ok(network) => crate::schedule::run_check(
+                    &crate::runner::Context {
+                        platform: platform.as_ref(),
+                        network: &network,
+                        lang,
+                    },
+                    &flag,
+                    true,
+                ),
+                Err(_) => crate::schedule::CheckResult::Broken,
+            };
+            let _ = sender.send(outcome);
+        });
+        BackgroundCheck {
+            lang,
+            stop,
+            result,
+            done: None,
+            turned_off: false,
+        }
+    }
+}
+
+impl eframe::App for BackgroundCheck {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.done.is_none()
+            && let Ok(result) = self.result.try_recv()
+        {
+            self.done = Some(result);
+            crate::schedule::report_check(result, self.lang);
+            if matches!(
+                result,
+                crate::schedule::CheckResult::AllWork | crate::schedule::CheckResult::NotEnabled
+            ) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(200));
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if self.done.is_none() {
+                    ui.spinner();
+                }
+                ui.label(text::get(
+                    self.lang,
+                    if self.done.is_none() {
+                        "Gui.Background.Running"
+                    } else {
+                        "Gui.Background.Done"
+                    },
+                ));
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if self.done.is_none()
+                    && ui.button(text::get(self.lang, "Gui.Button.Stop")).clicked()
+                {
+                    self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if !self.turned_off
+                    && ui
+                        .button(text::get(self.lang, "Gui.Background.TurnOff"))
+                        .clicked()
+                {
+                    let platform = aidns_system::current();
+                    let mut state = runner::settings(platform.as_ref());
+                    state.settings.auto_check.enabled = false;
+                    let _ = aidns_core::flow::save_settings(platform.as_ref(), &mut state, true);
+                    let _ = crate::schedule::unregister();
+                    self.turned_off = true;
+                }
+                if self.done.is_some()
+                    && ui
+                        .button(text::get(self.lang, "Gui.Background.Close"))
+                        .clicked()
+                {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            if self.turned_off {
+                ui.label(
+                    RichText::new(text::get(self.lang, "Gui.Background.TurnedOff")).color(GREY),
+                );
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_lines_are_translated() {
+        assert_eq!(
+            summary_line(Lang::En, "dns|Wi-Fi|1.1.1.1"),
+            "\"Wi-Fi\": DNS 1.1.1.1"
+        );
+        assert_eq!(summary_line(Lang::En, "unknown|x"), "unknown|x");
+        for line in [
+            "split|1.1.1.1",
+            "route|chatgpt|1.1.1.1",
+            "policies",
+            "reset|Wi-Fi|1.1.1.1",
+        ] {
+            assert!(!summary_line(Lang::Ru, line).contains('|'), "{line}");
+        }
+        assert_eq!(icon().rgba.len(), 64 * 64 * 4);
+    }
+}

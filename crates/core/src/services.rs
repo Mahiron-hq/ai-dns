@@ -141,7 +141,7 @@ fn checks_for(id: &str) -> Vec<Check> {
 const SPECS: &[Spec] = &[
     Spec {
         id: "chatgpt",
-        name: "ChatGPT",
+        name: "Service.chatgpt",
         domain: "chatgpt.com",
         mode: Mode::Required,
         weight: 100,
@@ -162,7 +162,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "claude",
-        name: "Claude",
+        name: "Service.claude",
         domain: "claude.ai",
         mode: Mode::Required,
         weight: 100,
@@ -183,7 +183,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "gemini",
-        name: "Gemini",
+        name: "Service.gemini",
         domain: "gemini.google.com",
         mode: Mode::Preferred,
         weight: 100,
@@ -204,7 +204,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "openai-api",
-        name: "OpenAI API",
+        name: "Service.openai-api",
         domain: "api.openai.com",
         mode: Mode::Preferred,
         weight: 30,
@@ -216,7 +216,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "anthropic-api",
-        name: "Anthropic API",
+        name: "Service.anthropic-api",
         domain: "api.anthropic.com",
         mode: Mode::Preferred,
         weight: 60,
@@ -228,7 +228,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "gemini-api",
-        name: "Gemini API",
+        name: "Service.gemini-api",
         domain: "generativelanguage.googleapis.com",
         mode: Mode::Preferred,
         weight: 30,
@@ -240,7 +240,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "code-login",
-        name: "platform.claude.com",
+        name: "Service.code-login",
         domain: "platform.claude.com",
         mode: Mode::Preferred,
         weight: 40,
@@ -252,7 +252,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "code-site",
-        name: "claude.com",
+        name: "Service.code-site",
         domain: "claude.com",
         mode: Mode::Preferred,
         weight: 10,
@@ -264,7 +264,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "code-updates",
-        name: "downloads.claude.ai",
+        name: "Service.code-updates",
         domain: "downloads.claude.ai",
         mode: Mode::Preferred,
         weight: 5,
@@ -273,6 +273,58 @@ const SPECS: &[Spec] = &[
         region_from: None,
         claude_code: true,
         namespaces: &["downloads.claude.ai"],
+    },
+    Spec {
+        id: "copilot",
+        name: "Service.copilot",
+        domain: "copilot.microsoft.com",
+        mode: Mode::Off,
+        weight: 60,
+        group: Group::Web,
+        kind: Kind::Generic,
+        region_from: None,
+        claude_code: false,
+        namespaces: &["copilot.microsoft.com", ".copilot.microsoft.com"],
+    },
+    Spec {
+        id: "grok",
+        name: "Service.grok",
+        domain: "grok.com",
+        mode: Mode::Off,
+        weight: 60,
+        group: Group::Web,
+        kind: Kind::Generic,
+        region_from: None,
+        claude_code: false,
+        namespaces: &["grok.com", ".grok.com", "x.ai", ".x.ai"],
+    },
+    Spec {
+        id: "github-copilot",
+        name: "Service.github-copilot",
+        domain: "api.githubcopilot.com",
+        mode: Mode::Preferred,
+        weight: 30,
+        group: Group::Support,
+        kind: Kind::Generic,
+        region_from: None,
+        claude_code: false,
+        namespaces: &[
+            "githubcopilot.com",
+            ".githubcopilot.com",
+            "copilot-proxy.githubusercontent.com",
+        ],
+    },
+    Spec {
+        id: "cursor",
+        name: "Service.cursor",
+        domain: "api2.cursor.sh",
+        mode: Mode::Preferred,
+        weight: 30,
+        group: Group::Support,
+        kind: Kind::Generic,
+        region_from: None,
+        claude_code: false,
+        namespaces: &["cursor.sh", ".cursor.sh", "cursor.com", ".cursor.com"],
     },
 ];
 
@@ -362,7 +414,7 @@ mod tests {
     #[test]
     fn built_in_table() {
         let table = built_in();
-        assert_eq!(table.len(), 9);
+        assert_eq!(table.len(), 13);
         let ids: Vec<&str> = table.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids[..3], ["chatgpt", "claude", "gemini"]);
         assert!(
@@ -404,7 +456,7 @@ mod tests {
         for s in table.iter_mut().filter(|s| s.group == Group::Web) {
             s.mode = Mode::Off;
         }
-        assert_eq!(gating(&table).len(), 6);
+        assert_eq!(gating(&table).len(), 8);
         table[2].mode = Mode::Preferred;
         table[5].mode = Mode::Off;
         assert!(ids(probed(&table)).contains(&"gemini-api".to_string()));
