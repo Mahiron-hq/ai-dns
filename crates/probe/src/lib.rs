@@ -47,13 +47,18 @@ pub fn system_tls() -> Result<Arc<ClientConfig>, InitError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
         .map_err(|e| InitError::Verifier(e.to_string()))?;
-    let config = ClientConfig::builder_with_provider(provider)
+    let mut config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| InitError::Verifier(e.to_string()))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
+    config.alpn_protocols = alpn();
     Ok(Arc::new(config))
+}
+
+fn alpn() -> Vec<Vec<u8>> {
+    vec![b"h2".to_vec(), b"http/1.1".to_vec()]
 }
 
 impl Config {
@@ -223,11 +228,12 @@ pub(crate) mod tests {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(trusted).unwrap();
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = rustls::ClientConfig::builder_with_provider(provider)
+        let mut tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
+        tls.alpn_protocols = alpn();
         Config {
             dns_port: port,
             https_port: port,
@@ -329,6 +335,65 @@ pub(crate) mod tests {
             }
         });
         (address, der)
+    }
+
+    /// A server that speaks only HTTP/2, like some DoH servers.
+    pub async fn h2_server() -> (SocketAddr, CertificateDer<'static>) {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let der = cert.cert.der().clone();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut server_config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![der.clone()], key)
+            .unwrap();
+        server_config.alpn_protocols = vec![b"h2".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(tls) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let service = hyper::service::service_fn(
+                        |req: hyper::Request<hyper::body::Incoming>| async move {
+                            let body = format!("h2 {}", req.uri().path());
+                            Ok::<_, std::convert::Infallible>(hyper::Response::new(
+                                http_body_util::Full::new(bytes::Bytes::from(body)),
+                            ))
+                        },
+                    );
+                    let _ = hyper::server::conn::http2::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(hyper_util::rt::TokioIo::new(tls), service)
+                    .await;
+                });
+            }
+        });
+        (address, der)
+    }
+
+    #[test]
+    fn http2_only_servers_are_understood() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (address, ca) = runtime.block_on(h2_server());
+        let config = test_config_tls(address.port(), ca);
+        let request = HttpsRequest {
+            address: address.ip(),
+            host: "localhost".into(),
+            path: "/dns-query".into(),
+            max_bytes: 1024,
+            headers: vec![],
+        };
+        let (result, body) = runtime.block_on(crate::https::run_one(&config, &request));
+        assert_eq!(result.status, Some(200), "{result:?}");
+        assert_eq!(body, b"h2 /dns-query".to_vec());
     }
 
     #[test]

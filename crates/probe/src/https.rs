@@ -6,7 +6,7 @@ use aidns_core::net;
 use aidns_core::probe::{HttpsRequest, HttpsResult, ProbeError};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -16,6 +16,23 @@ use crate::dns::join_all;
 use crate::{Config, USER_AGENT};
 
 const BODY_TEXT: usize = 16384;
+
+enum Sender {
+    H1(hyper::client::conn::http1::SendRequest<Empty<Bytes>>),
+    H2(hyper::client::conn::http2::SendRequest<Empty<Bytes>>),
+}
+
+impl Sender {
+    async fn send(
+        &mut self,
+        request: http::Request<Empty<Bytes>>,
+    ) -> Result<http::Response<hyper::body::Incoming>, hyper::Error> {
+        match self {
+            Sender::H1(s) => s.send_request(request).await,
+            Sender::H2(s) => s.send_request(request).await,
+        }
+    }
+}
 
 fn classify_connect(error: &std::io::Error) -> ProbeError {
     match error.kind() {
@@ -130,24 +147,52 @@ async fn probe(
     result.tls_ok = true;
     result.tls_ms = Some(tls_started.elapsed().as_secs_f64() * 1000.0);
 
-    let handshake =
-        hyper::client::conn::http1::handshake::<_, Empty<Bytes>>(TokioIo::new(tls)).await;
-    let Ok((mut sender, connection)) = handshake else {
-        result.error = ProbeError::NoResponse;
-        return;
+    // Some DoH servers answer only over HTTP/2, so offer it and follow what the server picks.
+    let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
+    let io = TokioIo::new(tls);
+    let (mut sender, driver) = if h2 {
+        match hyper::client::conn::http2::handshake::<_, _, Empty<Bytes>>(TokioExecutor::new(), io)
+            .await
+        {
+            Ok((sender, connection)) => (
+                Sender::H2(sender),
+                tokio::spawn(async move {
+                    let _ = connection.await;
+                }),
+            ),
+            Err(_) => {
+                result.error = ProbeError::NoResponse;
+                return;
+            }
+        }
+    } else {
+        match hyper::client::conn::http1::handshake::<_, Empty<Bytes>>(io).await {
+            Ok((sender, connection)) => (
+                Sender::H1(sender),
+                tokio::spawn(async move {
+                    let _ = connection.await;
+                }),
+            ),
+            Err(_) => {
+                result.error = ProbeError::NoResponse;
+                return;
+            }
+        }
     };
-    let driver = tokio::spawn(async move {
-        let _ = connection.await;
-    });
     let mut builder = http::Request::builder()
         .method("GET")
-        .uri(request.path.as_str())
-        .header("Host", request.host.as_str())
         .header("User-Agent", USER_AGENT)
         .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
         .header("Accept-Language", "en-US,en;q=0.9")
-        .header("Accept-Encoding", "identity")
-        .header("Connection", "close");
+        .header("Accept-Encoding", "identity");
+    builder = if h2 {
+        builder.uri(format!("https://{}{}", request.host, request.path))
+    } else {
+        builder
+            .uri(request.path.as_str())
+            .header("Host", request.host.as_str())
+            .header("Connection", "close")
+    };
     for (name, value) in &request.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
@@ -157,7 +202,7 @@ async fn probe(
         driver.abort();
         return;
     };
-    let response = match timeout(config.io_timeout, sender.send_request(http_request)).await {
+    let response = match timeout(config.io_timeout, sender.send(http_request)).await {
         Err(_) => {
             result.error = ProbeError::NoResponse;
             result.detail = "no response".into();

@@ -67,6 +67,14 @@ fn open_ledger(deps: &mut Deps, read_only: bool) -> Result<Ledger, Outcome> {
     }
 }
 
+/// Browsers keep their connections and DNS cache until they are restarted, so name the open ones.
+fn ask_browser_restart(deps: &mut Deps) {
+    let open = crate::environment::running_browsers(&deps.platform.processes().unwrap_or_default());
+    if !open.is_empty() {
+        deps.warn("Common.RestartBrowsers", &[open.join(", ")]);
+    }
+}
+
 /// Takes over what AI-DNS 2.x and 3.x recorded in their data directory, and their NRPT rules and
 /// hosts markers, so 4.0 can roll them back.
 pub fn adopt_legacy(deps: &mut Deps, ledger: &mut Ledger) -> bool {
@@ -258,7 +266,7 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
             deps.warn("Verify.Fails", &args);
         }
     }
-    deps.note("Common.RestartBrowser", &[]);
+    ask_browser_restart(deps);
     if found.settings.system.browser_policies && deps.platform.capabilities().browser_policies {
         deps.note("Common.ManagedBrowser", &[]);
     }
@@ -366,7 +374,7 @@ pub fn disable(deps: &mut Deps, options: Options) -> Outcome {
     if summary.changed_since > 0 {
         deps.note("Rollback.ChangedSinceHint", &[s(summary.changed_since)]);
     }
-    deps.note("Common.RestartBrowser", &[]);
+    ask_browser_restart(deps);
     if problems == 0 {
         deps.ok("Rollback.Done", &[s(summary.reverted)]);
         Outcome::Success
@@ -448,6 +456,14 @@ mod tests {
     #[test]
     fn enable_then_disable_restores_everything() {
         let (platform, net) = working_world();
+        platform
+            .state
+            .borrow_mut()
+            .processes
+            .push(crate::platform::ProcessInfo {
+                name: "msedge.exe".into(),
+                command_line: String::new(),
+            });
         let initial = platform.state.borrow().clone();
         let mut state = load_settings(&platform);
         let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
@@ -455,6 +471,7 @@ mod tests {
         });
         assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
         assert!(reporter.has("Verify.Done") && reporter.has("Common.ManagedBrowser"));
+        assert!(reporter.has("Common.RestartBrowsers"));
         assert!(!platform.state.borrow().nrpt.is_empty());
         let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
             disable(d, opts())

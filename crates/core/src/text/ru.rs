@@ -211,8 +211,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Enable.TestDone", "Проверка завершена, ничего не изменено."),
     (
-        "Common.RestartBrowser",
-        "Перезапустите браузеры, чтобы они забыли старые соединения и кэш DNS.",
+        "Common.RestartBrowsers",
+        "Закройте и снова откройте {0}: до перезапуска они держат старые соединения и кэш DNS.",
     ),
     (
         "Common.ManagedBrowser",

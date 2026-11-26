@@ -76,6 +76,32 @@ fn base_name(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
+const BROWSERS: &[(&str, &str)] = &[
+    ("chrome", "Google Chrome"),
+    ("msedge", "Microsoft Edge"),
+    ("firefox", "Firefox"),
+    ("brave", "Brave"),
+    ("opera", "Opera"),
+    ("vivaldi", "Vivaldi"),
+    ("chromium", "Chromium"),
+    ("librewolf", "LibreWolf"),
+    ("browser", "Yandex Browser"),
+];
+
+/// The browsers running now, by name, each once.
+pub fn running_browsers(processes: &[ProcessInfo]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for p in processes {
+        let name = base_name(&p.name);
+        if let Some((_, label)) = BROWSERS.iter().find(|(exe, _)| *exe == name)
+            && !found.iter().any(|f| f == label)
+        {
+            found.push((*label).to_string());
+        }
+    }
+    found
+}
+
 const VPN: &[&str] = &[
     "openvpn",
     "openvpn-gui",
@@ -524,6 +550,17 @@ mod tests {
             "Realtek PCIe GbE Family Controller (Tuning)"
         ));
         assert!(!is_virtual_adapter("tunnel-less", "x"));
+    }
+
+    #[test]
+    fn finds_running_browsers_once() {
+        let list = running_browsers(&[
+            process(r"C:\Program Files\Google\Chrome\Application\chrome.exe", ""),
+            process("chrome.exe", ""),
+            process("/usr/lib/firefox/firefox", ""),
+            process("notepad.exe", ""),
+        ]);
+        assert_eq!(list, vec!["Google Chrome", "Firefox"]);
     }
 
     #[test]
