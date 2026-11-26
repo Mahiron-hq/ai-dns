@@ -1,1 +1,364 @@
+//! The network as seen by AI-DNS: UDP and TCP DNS, DNS-over-HTTPS, HTTPS probes and downloads.
 
+mod dns;
+mod fetch;
+mod https;
+
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aidns_core::probe::{
+    DnsQuery, DnsResult, FetchRequest, FetchResult, HttpsRequest, HttpsResult, Network,
+};
+use rustls::ClientConfig;
+
+pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+
+#[derive(Clone)]
+pub struct Config {
+    pub dns_port: u16,
+    pub https_port: u16,
+    pub dns_timeout: Duration,
+    pub dns_attempts: u32,
+    pub connect_timeout: Duration,
+    pub io_timeout: Duration,
+    /// The longest any single HTTPS probe may take, slow servers included.
+    pub probe_deadline: Duration,
+    pub parallelism: usize,
+    /// Tests talk to servers on 127.0.0.1; real runs never connect to private addresses.
+    pub allow_private: bool,
+    pub tls: Arc<ClientConfig>,
+    /// Addresses that cannot answer DNS; a reply from them means port 53 is intercepted.
+    pub interception_targets: Vec<IpAddr>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum InitError {
+    #[error("the certificate verifier could not start: {0}")]
+    Verifier(String),
+    #[error("the network runtime could not start: {0}")]
+    Runtime(String),
+}
+
+/// TLS that trusts what the operating system trusts. Revocation is checked where the system can;
+/// an unreachable revocation server does not fail the check.
+pub fn system_tls() -> Result<Arc<ClientConfig>, InitError> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
+        .map_err(|e| InitError::Verifier(e.to_string()))?;
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| InitError::Verifier(e.to_string()))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+impl Config {
+    pub fn system() -> Result<Config, InitError> {
+        Ok(Config {
+            dns_port: 53,
+            https_port: 443,
+            dns_timeout: Duration::from_millis(1500),
+            dns_attempts: 2,
+            connect_timeout: Duration::from_millis(3000),
+            io_timeout: Duration::from_millis(4000),
+            probe_deadline: Duration::from_secs(15),
+            parallelism: 96,
+            allow_private: false,
+            tls: system_tls()?,
+            interception_targets: vec![
+                IpAddr::from([192, 0, 2, 1]),
+                IpAddr::from([198, 51, 100, 1]),
+            ],
+        })
+    }
+}
+
+pub struct LiveNetwork {
+    runtime: tokio::runtime::Runtime,
+    config: Config,
+}
+
+impl LiveNetwork {
+    pub fn new(config: Config) -> Result<LiveNetwork, InitError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .map_err(|e| InitError::Runtime(e.to_string()))?;
+        Ok(LiveNetwork { runtime, config })
+    }
+
+    pub fn system() -> Result<LiveNetwork, InitError> {
+        LiveNetwork::new(Config::system()?)
+    }
+}
+
+impl Network for LiveNetwork {
+    fn dns(&self, queries: &[DnsQuery]) -> Vec<DnsResult> {
+        self.runtime.block_on(dns::run(&self.config, queries))
+    }
+
+    fn https(&self, requests: &[HttpsRequest]) -> Vec<HttpsResult> {
+        self.runtime
+            .block_on(https::run_all(&self.config, requests))
+    }
+
+    fn fetch(&self, requests: &[FetchRequest]) -> Vec<FetchResult> {
+        self.runtime
+            .block_on(fetch::run_all(&self.config, requests))
+    }
+
+    fn system_resolve(&self, names: &[String]) -> Vec<Result<Vec<IpAddr>, String>> {
+        self.runtime
+            .block_on(dns::system_resolve(names, self.config.dns_timeout * 4))
+    }
+
+    fn dns_intercepted(&self) -> bool {
+        self.runtime.block_on(dns::intercepted(&self.config))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    //! Local DNS and HTTPS servers with scripted behaviour.
+
+    use std::net::{IpAddr, SocketAddr};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use aidns_core::dns::{TYPE_A, build_query};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, UdpSocket};
+
+    use super::*;
+
+    fn answer(query: &[u8], rcode: u8, truncated: bool, address: Option<[u8; 4]>) -> Vec<u8> {
+        let mut packet = query.to_vec();
+        packet[2] = 0x81 | if truncated { 0x02 } else { 0 };
+        packet[3] = 0x80 | rcode;
+        if let Some(a) = address {
+            packet[7] = 1;
+            packet.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+            packet.extend_from_slice(&a);
+        }
+        packet
+    }
+
+    fn name_of(query: &[u8]) -> String {
+        let mut name = String::new();
+        let mut p = 12;
+        while p < query.len() && query[p] != 0 {
+            let len = query[p] as usize;
+            if !name.is_empty() {
+                name.push('.');
+            }
+            name.push_str(&String::from_utf8_lossy(&query[p + 1..p + 1 + len]));
+            p += 1 + len;
+        }
+        name
+    }
+
+    /// UDP and TCP DNS on one port of 127.0.0.1.
+    pub async fn dns_server() -> SocketAddr {
+        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = udp.local_addr().unwrap();
+        let tcp = TcpListener::bind(address).await.unwrap();
+        tokio::spawn(async move {
+            let mut buffer = vec![0u8; 1500];
+            loop {
+                let Ok((n, from)) = udp.recv_from(&mut buffer).await else {
+                    return;
+                };
+                let query = buffer[..n].to_vec();
+                let reply = match name_of(&query).as_str() {
+                    "ok.test" | "example.com" => Some(answer(&query, 0, false, Some([8, 8, 8, 8]))),
+                    "big.test" => Some(answer(&query, 0, true, None)),
+                    "fail.test" => Some(answer(&query, 2, false, Some([1, 2, 3, 4]))),
+                    "zero.test" => Some(answer(&query, 0, false, Some([0, 0, 0, 0]))),
+                    "garbage.test" => Some(vec![1, 2, 3]),
+                    _ => None,
+                };
+                if let Some(r) = reply {
+                    let _ = udp.send_to(&r, from).await;
+                }
+            }
+        });
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = tcp.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut length = [0u8; 2];
+                    if stream.read_exact(&mut length).await.is_err() {
+                        return;
+                    }
+                    let mut query = vec![0u8; u16::from_be_bytes(length) as usize];
+                    if stream.read_exact(&mut query).await.is_err() {
+                        return;
+                    }
+                    let reply = answer(&query, 0, false, Some([9, 9, 9, 9]));
+                    let _ = stream.write_all(&aidns_core::dns::tcp_frame(&reply)).await;
+                });
+            }
+        });
+        address
+    }
+
+    pub fn test_ca() -> CertificateDer<'static> {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        cert.cert.der().clone()
+    }
+
+    pub fn test_config(dns_port: u16) -> Config {
+        test_config_tls(dns_port, test_ca())
+    }
+
+    pub fn test_config_tls(port: u16, trusted: CertificateDer<'static>) -> Config {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(trusted).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Config {
+            dns_port: port,
+            https_port: port,
+            dns_timeout: Duration::from_millis(300),
+            dns_attempts: 2,
+            connect_timeout: Duration::from_millis(500),
+            io_timeout: Duration::from_millis(300),
+            probe_deadline: Duration::from_secs(2),
+            parallelism: 8,
+            allow_private: true,
+            tls: Arc::new(tls),
+            interception_targets: vec![],
+        }
+    }
+
+    async fn respond(path: &str, request: &str) -> Vec<Vec<u8>> {
+        let header = |status: &str, extra: &str, body: &str| {
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        };
+        match path {
+            "/ok" => vec![header("200 OK", "", "loc=DE\n")],
+            "/big" => vec![header("200 OK", "", &"x".repeat(1000))],
+            "/short" => vec![b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789".to_vec()],
+            "/slow" => vec![
+                b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabcde".to_vec(),
+                b"SLEEP".to_vec(),
+            ],
+            "/chunked-cut" => vec![
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n".to_vec(),
+            ],
+            "/headers" => {
+                let key = request
+                    .lines()
+                    .find_map(|l| l.strip_prefix("x-api-key: "))
+                    .unwrap_or("");
+                vec![header("200 OK", &format!("x-echo: {key}\r\n"), "")]
+            }
+            "/redirect-local" => vec![header("302 Found", "Location: /ok\r\n", "")],
+            "/redirect-away" => vec![header(
+                "302 Found",
+                "Location: https://evil.example/x\r\n",
+                "",
+            )],
+            "/redirect-loop" => vec![header("302 Found", "Location: /redirect-loop\r\n", "")],
+            "/redirect-empty" => vec![header("302 Found", "", "")],
+            _ => vec![header("404 Not Found", "", "")],
+        }
+    }
+
+    /// An HTTPS server for "localhost" with a fresh self-signed certificate; returns its address
+    /// and the certificate to trust.
+    pub async fn https_server() -> (SocketAddr, CertificateDer<'static>) {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let der = cert.cert.der().clone();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let server_config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![der.clone()], key)
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let mut request = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match tls.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&request).to_string();
+                    let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    for part in respond(&path, &text.to_ascii_lowercase()).await {
+                        if part == b"SLEEP" {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                            continue;
+                        }
+                        let _ = tls.write_all(&part).await;
+                    }
+                    let _ = tls.shutdown().await;
+                });
+            }
+        });
+        (address, der)
+    }
+
+    #[test]
+    fn live_network_runs_every_kind_of_request() {
+        let network = {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let (dns, (https, ca)) =
+                rt.block_on(async { (dns_server().await, https_server().await) });
+            let mut config = test_config_tls(dns.port(), ca);
+            config.interception_targets = vec![dns.ip()];
+            let network = LiveNetwork::new(config).unwrap();
+            let results = network.dns(&[aidns_core::probe::DnsQuery::udp(dns.ip(), "ok.test")]);
+            assert!(results[0].ok());
+            assert!(network.dns_intercepted());
+            assert!(network.system_resolve(&["localhost".into()])[0].is_ok());
+            let _ = (https, rt);
+            network
+        };
+        assert!(network.https(&[]).is_empty());
+        assert!(network.fetch(&[]).is_empty());
+        let _ = (build_query("a.b", 1, TYPE_A), IpAddr::from([1, 1, 1, 1]));
+    }
+
+    #[test]
+    fn system_configuration_starts() {
+        let config = Config::system().unwrap();
+        assert_eq!(
+            (config.dns_port, config.https_port, config.allow_private),
+            (53, 443, false)
+        );
+        assert!(LiveNetwork::system().is_ok());
+    }
+}

@@ -1,5 +1,6 @@
 [package]
 name = "aidns-probe"
+description = "The network side of AI-DNS: DNS, DNS-over-HTTPS and HTTPS probes, and provider list downloads."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +11,23 @@ publish = false
 
 [dependencies]
 aidns-core.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-platform-verifier = "0.6"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+http = "1"
+bytes = "1"
+base64 = "0.22"
+getrandom = "0.3"
+thiserror.workspace = true
+
+[dev-dependencies]
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+hyper = { version = "1", features = ["server", "http1"] }
 
 [lints]
 workspace = true
