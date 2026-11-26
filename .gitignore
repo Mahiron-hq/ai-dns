@@ -9,6 +9,9 @@ settings.json
 settings.broken-*.json
 dist/
 
+# Rust build output.
+/target/
+
 # Pester and editor output.
 testResults.xml
 coverage.xml
