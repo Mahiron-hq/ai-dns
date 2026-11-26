@@ -1,5 +1,6 @@
 [package]
 name = "aidns-system"
+description = "Windows and Linux implementations of the AI-DNS platform interface."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +11,25 @@ publish = false
 
 [dependencies]
 aidns-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+getrandom = "0.3"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_System_Services",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true

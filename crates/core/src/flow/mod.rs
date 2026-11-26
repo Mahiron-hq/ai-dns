@@ -235,20 +235,28 @@ pub fn save_ledger(platform: &dyn Platform, ledger: &Ledger) -> Result<(), SysEr
 
 /// Moves a damaged file aside so it is kept for inspection and never overwritten.
 pub fn set_aside(platform: &dyn Platform, name: &str) -> Result<String, SysError> {
-    let path = data_file(platform, name);
+    set_aside_path(platform, &data_file(platform, name))
+}
+
+/// Moves any damaged file aside next to itself.
+pub fn set_aside_path(platform: &dyn Platform, path: &str) -> Result<String, SysError> {
     let stamp: String = platform
         .now()
         .chars()
         .filter(char::is_ascii_digit)
         .collect();
-    let stem = Path::new(name)
+    let file = Path::new(path);
+    let stem = file
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let aside = data_file(platform, &format!("{stem}.broken-{stamp}.json"));
-    if let Some(bytes) = platform.read_file(&path)? {
+    let aside = file
+        .with_file_name(format!("{stem}.broken-{stamp}.json"))
+        .to_string_lossy()
+        .into_owned();
+    if let Some(bytes) = platform.read_file(path)? {
         platform.write_file(&aside, &bytes)?;
-        platform.remove_file(&path)?;
+        platform.remove_file(path)?;
     }
     Ok(aside)
 }
@@ -264,7 +272,7 @@ pub struct SettingsState {
 }
 
 pub fn load_settings(platform: &dyn Platform) -> SettingsState {
-    let path = data_file(platform, SETTINGS);
+    let path = platform.settings_path();
     match platform.read_file(&path) {
         Ok(None) => SettingsState {
             settings: Settings::default(),
@@ -305,10 +313,10 @@ pub fn save_settings(
         if !explicit {
             return Ok(false);
         }
-        set_aside(platform, SETTINGS)?;
+        set_aside_path(platform, &platform.settings_path())?;
     }
     platform.write_file(
-        &data_file(platform, SETTINGS),
+        &platform.settings_path(),
         &settings::to_document(&state.settings),
     )?;
     state.damage = None;
@@ -362,7 +370,7 @@ pub(crate) mod tests {
         assert!(save_settings(&p, &mut state, false).unwrap());
         assert!(load_settings(&p).settings.trace);
 
-        let path = data_file(&p, SETTINGS);
+        let path = p.settings_path();
         p.state
             .borrow_mut()
             .files

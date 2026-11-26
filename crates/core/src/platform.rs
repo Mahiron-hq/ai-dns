@@ -140,6 +140,8 @@ pub trait Platform {
     fn services(&self) -> SysResult<Vec<ServiceInfo>>;
     fn default_routes(&self) -> SysResult<Vec<Route>>;
     fn data_dir(&self) -> PathBuf;
+    /// Where settings.json lives: next to the data on Windows, in /etc on Linux.
+    fn settings_path(&self) -> String;
     /// The data directory of AI-DNS 2.x and 3.x, if this system can have one.
     fn legacy_dir(&self) -> Option<String>;
     fn remove_legacy_dir(&self) -> SysResult<()>;
@@ -423,6 +425,9 @@ pub mod fake {
         }
         fn data_dir(&self) -> PathBuf {
             PathBuf::from("data")
+        }
+        fn settings_path(&self) -> String {
+            "data/settings.json".into()
         }
         fn legacy_dir(&self) -> Option<String> {
             Some("legacy".into())
