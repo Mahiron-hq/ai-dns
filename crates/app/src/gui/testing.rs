@@ -1,0 +1,104 @@
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Sender, channel};
+
+use aidns_core::flow::SettingsState;
+use aidns_core::settings::Settings;
+use aidns_core::text::{self, Lang};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+use super::settings_view::Store;
+use super::worker::{Job, Message};
+use super::{Starter, runner::Action};
+
+pub struct MemoryStore {
+    pub state: RefCell<SettingsState>,
+    pub saves: Cell<usize>,
+    pub fail: Cell<bool>,
+}
+
+impl MemoryStore {
+    pub fn new() -> Rc<MemoryStore> {
+        Rc::new(MemoryStore {
+            state: RefCell::new(SettingsState {
+                settings: Settings::default(),
+                issues: Vec::new(),
+                damage: None,
+                migrated: false,
+            }),
+            saves: Cell::new(0),
+            fail: Cell::new(false),
+        })
+    }
+}
+
+impl Store for MemoryStore {
+    fn load(&self) -> SettingsState {
+        self.state.borrow().clone()
+    }
+
+    fn save(&self, state: &mut SettingsState) -> Result<(), String> {
+        if self.fail.get() {
+            return Err("disk is full".into());
+        }
+        *self.state.borrow_mut() = state.clone();
+        self.saves.set(self.saves.get() + 1);
+        Ok(())
+    }
+
+    fn report(&self) -> std::io::Result<PathBuf> {
+        if self.fail.get() {
+            Err(std::io::Error::other("disk is full"))
+        } else {
+            Ok(PathBuf::from("report.zip"))
+        }
+    }
+}
+
+pub struct Started {
+    pub action: Action,
+    pub sender: Sender<Message>,
+    pub stop: Arc<AtomicBool>,
+}
+
+pub type Jobs = Rc<RefCell<Vec<Started>>>;
+
+/// A starter that hands every job to the test instead of running it.
+pub fn starter(jobs: Jobs) -> Starter {
+    Box::new(move |action, _options, _lang, repaint| {
+        let (sender, receiver) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        jobs.borrow_mut().push(Started {
+            action,
+            sender,
+            stop: stop.clone(),
+        });
+        repaint();
+        Job {
+            action,
+            receiver,
+            stop,
+        }
+    })
+}
+
+pub fn en(key: &str) -> String {
+    text::get(Lang::En, key)
+}
+
+pub fn click<S>(harness: &mut Harness<'_, S>, key: &str) {
+    harness.get_by_label(&en(key)).click();
+    settle(harness);
+}
+
+pub fn has<S>(harness: &Harness<'_, S>, label: &str) -> bool {
+    harness.query_by_label_contains(label).is_some()
+}
+
+pub fn settle<S>(harness: &mut Harness<'_, S>) {
+    harness.run_steps(4);
+}

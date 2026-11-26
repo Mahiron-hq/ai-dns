@@ -174,10 +174,7 @@ fn missing_keys(deps: &Deps, key: &str) -> Result<Vec<String>, SysError> {
             break;
         }
         missing.insert(0, current.clone());
-        match current.rfind('\\') {
-            Some(i) => current.truncate(i),
-            None => break,
-        }
+        current.truncate(current.rfind('\\').unwrap_or(0));
     }
     Ok(missing)
 }
@@ -934,5 +931,137 @@ mod tests {
                 && lines.last().map(String::as_str) == Some("policies")
         );
         let _ = Unattended::default();
+    }
+
+    #[test]
+    fn failures_while_saving_the_record_are_reported() {
+        let (platform, net) = world();
+        let found = find(&platform, &net, &Settings::default());
+        let ledger_path = crate::flow::data_file(&platform, crate::flow::LEDGER);
+        for budget in 0..6 {
+            let (platform, net) = world();
+            platform.state.borrow_mut().write_budget = Some((ledger_path.clone(), budget));
+            platform.state.borrow_mut().failing.push("flush_dns".into());
+            let mut ledger = Ledger::new("PC", "now");
+            let (_, reporter) = apply_with(
+                &platform,
+                &net,
+                &found,
+                &mut ledger,
+                &mut Answers(HostsChoice::Keep, true),
+            );
+            assert!(reporter.has("Apply.LedgerFailed"), "budget {budget}");
+        }
+        let mut ledger = Ledger::new("PC", "now");
+        assert_eq!(
+            run(&platform, &net, &found, &mut ledger, false),
+            Applied2::Done { problems: 0 }
+        );
+        let budget = 2 + WINDOWS_POLICIES.len() * 2;
+        platform.state.borrow_mut().write_budget = Some((ledger_path, budget));
+        platform.state.borrow_mut().failing.push("flush_dns".into());
+        let (_, reporter) = apply_with(
+            &platform,
+            &net,
+            &found,
+            &mut ledger,
+            &mut Answers(HostsChoice::Keep, true),
+        );
+        assert!(reporter.has("Apply.LedgerFailed") && reporter.has("Apply.FlushFailed"));
+    }
+
+    #[test]
+    fn routes_hosts_and_stale_ownership() {
+        let (platform, net) = world();
+        let mut found = find(&platform, &net, &Settings::default());
+        found.plan.routes.push(crate::plan::Route {
+            service_id: found.services[0].id.clone(),
+            namespaces: found.services[0].namespaces.clone(),
+            servers: vec!["9.9.9.9".parse().unwrap()],
+            provider: "Other".into(),
+        });
+        let mut second = found.services[0].clone();
+        second.id = "copy".into();
+        found.services.push(second);
+        found.candidates[0].doh_template = None;
+        found.plan.primary.doh_template = None;
+        assert!(
+            summary_lines(&found, &Settings::default())
+                .iter()
+                .any(|l| l.starts_with("route|"))
+        );
+        platform
+            .state
+            .borrow_mut()
+            .files
+            .insert("hosts".into(), b"0.0.0.0 chatgpt.com\n".to_vec());
+        found.settings.hosts = HostsPolicy::Ask;
+        let mut ledger = Ledger::new("PC", "now");
+        let (result, reporter) = apply_with(
+            &platform,
+            &net,
+            &found,
+            &mut ledger,
+            &mut Answers(HostsChoice::Keep, true),
+        );
+        assert_eq!(result, Applied2::Done { problems: 0 });
+        assert!(
+            reporter.has("Apply.Hosts") && reporter.has("Apply.Route"),
+            "{:?}",
+            reporter.events.iter().map(|e| &e.key).collect::<Vec<_>>()
+        );
+        assert!(
+            platform
+                .state
+                .borrow()
+                .nrpt
+                .iter()
+                .any(|r| r.servers == vec!["9.9.9.9".parse::<IpAddr>().unwrap()])
+        );
+
+        let mut full = found.clone();
+        full.mode = ApplyMode::Full;
+        platform
+            .state
+            .borrow_mut()
+            .failing
+            .push("remove_nrpt".into());
+        let (result, _) = apply_with(
+            &platform,
+            &net,
+            &full,
+            &mut ledger,
+            &mut Answers(HostsChoice::Keep, true),
+        );
+        assert!(matches!(result, Applied2::RolledBack(_)));
+    }
+
+    #[test]
+    fn plain_resolv_conf_on_linux() {
+        let net = crate::flow::search::tests::world().1;
+        let mut linux = FakePlatform::linux(State {
+            adapters: vec![crate::flow::search::tests::wifi()],
+            ..State::default()
+        });
+        linux.caps.kind = crate::platform::PlatformKind::LinuxResolvConf;
+        linux.caps.split = false;
+        let mut found = find(&linux, &net, &Settings::default());
+        found.settings.system.browser_policies = true;
+        let mut ledger = Ledger::new("PC", "now");
+        assert_eq!(
+            deps_with(&linux, &net, |d| apply(d, &found, &mut ledger, false)),
+            Applied2::Done { problems: 0 }
+        );
+        let state = linux.state.borrow();
+        let path = crate::platform::Platform::resolver_config_path(&linux);
+        assert!(String::from_utf8_lossy(&state.files[&path]).contains("nameserver "));
+        assert!(
+            state
+                .files
+                .contains_key("/etc/opt/chrome/policies/managed/ai-dns.json")
+        );
+        let mut answers = Answers(HostsChoice::Keep, true);
+        assert_eq!(answers.required_failure(&[]), RequiredChoice::Exit);
+        assert!(!answers.damaged_ledger("x") && !answers.cancelled());
     }
 }

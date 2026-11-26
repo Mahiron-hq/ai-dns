@@ -98,12 +98,7 @@ pub struct Job {
 }
 
 /// Starts an action; the window polls `receiver` every frame.
-pub fn start(
-    action: Action,
-    options: Options,
-    lang: Lang,
-    repaint: impl Fn() + Send + 'static,
-) -> Job {
+pub fn start(action: Action, options: Options, lang: Lang, repaint: Box<dyn Fn() + Send>) -> Job {
     let (sender, receiver) = channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_for_run = stop.clone();

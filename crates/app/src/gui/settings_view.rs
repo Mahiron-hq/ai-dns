@@ -3,6 +3,8 @@
 use aidns_core::domain::{NormalizedDomain, normalize_user_domain};
 use aidns_core::flow::{SettingsState, save_settings};
 use aidns_core::services::{self, Mode};
+#[cfg(test)]
+use aidns_core::settings::Settings;
 use aidns_core::settings::{
     ApplyMode, CHECK_INTERVALS, CUSTOM_SERVICE_LIMIT, CustomService, HostsPolicy, LIST_LIMIT,
     Language,
@@ -12,6 +14,52 @@ use eframe::egui::{self, RichText};
 
 use super::{GREEN, GREY, RED};
 
+/// Where the window keeps its settings and writes reports.
+pub trait Store {
+    fn load(&self) -> SettingsState;
+    /// Saves the settings and registers or removes the scheduled check to match them.
+    fn save(&self, state: &mut SettingsState) -> Result<(), String>;
+    fn report(&self) -> std::io::Result<std::path::PathBuf>;
+}
+
+pub struct SystemStore;
+
+impl Store for SystemStore {
+    fn load(&self) -> SettingsState {
+        crate::runner::settings(aidns_system::current().as_ref())
+    }
+
+    fn save(&self, state: &mut SettingsState) -> Result<(), String> {
+        let platform = aidns_system::current();
+        crate::console::prepare(platform.as_ref())?;
+        save_settings(platform.as_ref(), state, true).map_err(|e| e.to_string())?;
+        if state.settings.auto_check.enabled {
+            crate::schedule::register(
+                state.settings.auto_check.interval_hours,
+                crate::lang::resolve(None, state.settings.language),
+            )
+        } else {
+            crate::schedule::unregister()
+        }
+    }
+
+    fn report(&self) -> std::io::Result<std::path::PathBuf> {
+        let platform = aidns_system::current();
+        let path = crate::report::default_path();
+        let bytes =
+            crate::report::build(platform.as_ref(), &platform.data_dir().join("logs"), &[])?;
+        std::fs::write(&path, bytes)?;
+        Ok(path)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Note {
+    Saved,
+    Good(String),
+    Bad(String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Basic,
@@ -20,8 +68,9 @@ enum Tab {
 
 pub struct SettingsView {
     pub state: SettingsState,
+    store: std::rc::Rc<dyn Store>,
     tab: Tab,
-    message: Option<(String, bool)>,
+    message: Option<Note>,
     new_domain: String,
     pending_domain: Option<NormalizedDomain>,
     new_resolver: String,
@@ -34,10 +83,10 @@ fn mode_label(lang: Lang, mode: Mode) -> String {
 }
 
 impl SettingsView {
-    pub fn load() -> Self {
-        let platform = aidns_system::current();
+    pub fn load(store: std::rc::Rc<dyn Store>) -> Self {
         SettingsView {
-            state: crate::runner::settings(platform.as_ref()),
+            state: store.load(),
+            store,
             tab: Tab::Basic,
             message: None,
             new_domain: String::new(),
@@ -51,21 +100,9 @@ impl SettingsView {
     /// Saves at once; settings are changed only on purpose, so a damaged file is replaced (a copy
     /// is kept) only now.
     pub fn save(&mut self) {
-        let platform = aidns_system::current();
-        let result = crate::console::prepare(platform.as_ref()).and_then(|_| {
-            save_settings(platform.as_ref(), &mut self.state, true).map_err(|e| e.to_string())
-        });
-        let schedule = if self.state.settings.auto_check.enabled {
-            crate::schedule::register(
-                self.state.settings.auto_check.interval_hours,
-                crate::lang::resolve(None, self.state.settings.language),
-            )
-        } else {
-            crate::schedule::unregister()
-        };
-        self.message = Some(match (result, schedule) {
-            (Ok(_), Ok(())) => ("Gui.Settings.Saved".into(), true),
-            (Err(e), _) | (_, Err(e)) => (e, false),
+        self.message = Some(match self.store.save(&mut self.state) {
+            Ok(()) => Note::Saved,
+            Err(e) => Note::Bad(e),
         });
     }
 
@@ -134,9 +171,17 @@ impl SettingsView {
         if changed {
             self.save();
         }
-        if let Some((message, ok)) = &self.message {
-            let text = if *ok { t(message) } else { message.clone() };
-            ui.label(RichText::new(text).color(if *ok { GREEN } else { RED }));
+        match &self.message {
+            Some(Note::Saved) => {
+                ui.label(RichText::new(t("Gui.Settings.Saved")).color(GREEN));
+            }
+            Some(Note::Good(text)) => {
+                ui.label(RichText::new(text).color(GREEN));
+            }
+            Some(Note::Bad(text)) => {
+                ui.label(RichText::new(text).color(RED));
+            }
+            None => {}
         }
         back
     }
@@ -189,27 +234,14 @@ impl SettingsView {
         ui.add_space(12.0);
         ui.heading(t("Gui.Settings.Help"));
         if ui.button(t("Gui.Settings.Report")).clicked() {
-            let platform = aidns_system::current();
-            let path = crate::report::default_path();
-            self.message = Some(
-                match crate::report::build(
-                    platform.as_ref(),
-                    &platform.data_dir().join("logs"),
-                    &[],
-                )
-                .and_then(|b| std::fs::write(&path, b))
-                {
-                    Ok(()) => (
-                        text::format(
-                            lang,
-                            "Report.Written",
-                            &[path.to_string_lossy().into_owned()],
-                        ),
-                        false,
-                    ),
-                    Err(e) => (text::format(lang, "Report.Failed", &[e.to_string()]), false),
-                },
-            );
+            self.message = Some(match self.store.report() {
+                Ok(path) => Note::Good(text::format(
+                    lang,
+                    "Report.Written",
+                    &[path.to_string_lossy().into_owned()],
+                )),
+                Err(e) => Note::Bad(text::format(lang, "Report.Failed", &[e.to_string()])),
+            });
         }
         ui.hyperlink_to(t("Gui.Settings.Project"), crate::config::REPOSITORY);
         changed
@@ -315,23 +347,21 @@ impl SettingsView {
                         let table = s.service_table();
                         match normalize_user_domain(&self.new_domain) {
                             None => {
-                                self.message = Some((
-                                    text::format(
-                                        lang,
-                                        "Gui.Settings.DomainInvalid",
-                                        std::slice::from_ref(&self.new_domain),
-                                    ),
-                                    false,
-                                ))
+                                self.message = Some(Note::Bad(text::format(
+                                    lang,
+                                    "Gui.Settings.DomainInvalid",
+                                    std::slice::from_ref(&self.new_domain),
+                                )))
                             }
                             Some(_) if s.custom_services.len() >= CUSTOM_SERVICE_LIMIT => {
-                                self.message = Some((t("Gui.Settings.Limit"), false))
+                                self.message = Some(Note::Bad(t("Gui.Settings.Limit")))
                             }
                             Some(d) if services::find_overlap(&d.domain, &table).is_some() => {
-                                self.message = Some((
-                                    text::format(lang, "Gui.Settings.DomainOverlap", &[d.domain]),
-                                    false,
-                                ));
+                                self.message = Some(Note::Bad(text::format(
+                                    lang,
+                                    "Gui.Settings.DomainOverlap",
+                                    &[d.domain],
+                                )));
                             }
                             Some(d) => self.pending_domain = Some(d),
                         }
@@ -401,14 +431,11 @@ impl SettingsView {
                         changed = true;
                     }
                     None => {
-                        self.message = Some((
-                            text::format(
-                                lang,
-                                "Gui.Settings.ImportFailed",
-                                &[file.to_string_lossy().into_owned()],
-                            ),
-                            false,
-                        ))
+                        self.message = Some(Note::Bad(text::format(
+                            lang,
+                            "Gui.Settings.ImportFailed",
+                            &[file.to_string_lossy().into_owned()],
+                        )))
                     }
                 }
             }
@@ -422,7 +449,7 @@ fn address_list(
     lang: Lang,
     list: &mut Vec<std::net::Ipv4Addr>,
     input: &mut String,
-    message: &mut Option<(String, bool)>,
+    message: &mut Option<Note>,
     id: &str,
 ) -> bool {
     let mut changed = false;
@@ -452,19 +479,189 @@ fn address_list(
                     input.clear();
                     changed = true;
                 }
-                Some(_) => *message = Some((text::get(lang, "Gui.Settings.Limit"), false)),
+                Some(_) => *message = Some(Note::Bad(text::get(lang, "Gui.Settings.Limit"))),
                 None => {
-                    *message = Some((
-                        text::format(
-                            lang,
-                            "Gui.Settings.AddressInvalid",
-                            std::slice::from_ref(input),
-                        ),
-                        false,
-                    ))
+                    *message = Some(Note::Bad(text::format(
+                        lang,
+                        "Gui.Settings.AddressInvalid",
+                        std::slice::from_ref(input),
+                    )))
                 }
             }
         }
     });
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::gui::testing::{MemoryStore, click, en, has, settle};
+
+    fn view(store: Rc<MemoryStore>, tab: Tab) -> Harness<'static, SettingsView> {
+        let mut view = SettingsView::load(store);
+        view.tab = tab;
+        let mut harness = Harness::builder()
+            .with_size([620.0, 4000.0])
+            .build_ui_state(
+                |ui, view: &mut SettingsView| {
+                    view.show(ui, Lang::En);
+                },
+                view,
+            );
+        settle(&mut harness);
+        harness
+    }
+
+    fn add(
+        h: &mut Harness<'_, SettingsView>,
+        field: impl Fn(&mut SettingsView) -> &mut String,
+        value: &str,
+        nth: usize,
+    ) {
+        *field(h.state_mut()) = value.into();
+        settle(h);
+        h.get_all_by_label(&en("Gui.Settings.Add"))
+            .nth(nth)
+            .unwrap()
+            .click();
+        settle(h);
+    }
+
+    #[test]
+    fn basic_changes_are_saved_at_once() {
+        let store = MemoryStore::new();
+        let mut h = view(store.clone(), Tab::Basic);
+        click(&mut h, "Gui.Settings.AutoCheckOn");
+        assert!(store.state.borrow().settings.auto_check.enabled);
+        h.get_by_label("12 h").click();
+        settle(&mut h);
+        click(&mut h, "Gui.Settings.Repair");
+        assert_eq!(store.state.borrow().settings.auto_check.interval_hours, 12);
+        assert!(has(&h, &en("Gui.Settings.Saved")));
+
+        h.get_all_by_value(&en("Gui.Mode.Required"))
+            .next()
+            .unwrap()
+            .click();
+        settle(&mut h);
+        h.get_all_by_label(&en("Gui.Mode.Off"))
+            .last()
+            .unwrap()
+            .click();
+        settle(&mut h);
+        assert_eq!(
+            store.state.borrow().settings.service_table()[0].mode,
+            Mode::Off
+        );
+
+        click(&mut h, "Gui.Settings.Report");
+        assert!(has(&h, "report.zip"));
+        store.fail.set(true);
+        click(&mut h, "Gui.Settings.Report");
+        assert!(has(&h, "disk is full"));
+        click(&mut h, "Gui.Settings.AutoCheckOn");
+        assert!(has(&h, "disk is full"));
+        click(&mut h, "Gui.Settings.Advanced");
+        assert!(has(&h, &en("Gui.Settings.ModeFull")));
+    }
+
+    #[test]
+    fn advanced_options_lists_and_import() {
+        let store = MemoryStore::new();
+        store.state.borrow_mut().damage = Some("bad json".into());
+        let mut h = view(store.clone(), Tab::Advanced);
+        assert!(has(&h, "bad json"));
+        for key in [
+            "Gui.Settings.ModeFull",
+            "Gui.Settings.Ipv6",
+            "Gui.Settings.Nrpt",
+            "Gui.Settings.Doh",
+            "Gui.Settings.Browsers",
+            "Gui.Settings.HostsKeep",
+            "Gui.Settings.Confirm",
+            "Gui.Settings.Trace",
+            "Gui.Settings.DnsSwitch",
+        ] {
+            let saves = store.saves.get();
+            click(&mut h, key);
+            assert_eq!(store.saves.get(), saves + 1, "{key}");
+        }
+        let saved = store.state.borrow().settings.clone();
+        assert_eq!(saved.mode, ApplyMode::Full);
+        assert_eq!(saved.hosts, HostsPolicy::Keep);
+
+        add(&mut h, |v| &mut v.new_domain, "not a domain", 0);
+        assert!(has(&h, "not a domain"));
+        add(&mut h, |v| &mut v.new_domain, "chatgpt.com", 0);
+        assert!(h.state().pending_domain.is_none());
+        add(&mut h, |v| &mut v.new_domain, "https://Example.org/path", 0);
+        assert!(has(&h, "example.org and all its subdomains"));
+        click(&mut h, "Gui.Ask.Cancel");
+        add(&mut h, |v| &mut v.new_domain, "example.org", 0);
+        click(&mut h, "Gui.Ask.Apply");
+        assert_eq!(store.state.borrow().settings.custom_services.len(), 1);
+        h.get_all_by_value(&en("Gui.Mode.Required"))
+            .next()
+            .unwrap()
+            .click();
+        settle(&mut h);
+        h.get_all_by_label(&en("Gui.Mode.Preferred"))
+            .last()
+            .unwrap()
+            .click();
+        settle(&mut h);
+        assert_eq!(
+            store.state.borrow().settings.custom_services[0].mode,
+            Mode::Preferred
+        );
+        h.get_all_by_label("✖").next().unwrap().click();
+        settle(&mut h);
+        assert!(store.state.borrow().settings.custom_services.is_empty());
+        h.state_mut().state.settings.custom_services = (0..CUSTOM_SERVICE_LIMIT)
+            .map(|i| CustomService {
+                domain: format!("d{i}.example"),
+                mode: Mode::Off,
+            })
+            .collect();
+        add(&mut h, |v| &mut v.new_domain, "more.example", 0);
+        assert!(has(&h, &en("Gui.Settings.Limit")));
+        h.state_mut().state.settings.custom_services.clear();
+
+        add(&mut h, |v| &mut v.new_resolver, "10.0.0.1", 1);
+        assert!(has(&h, "10.0.0.1"));
+        add(&mut h, |v| &mut v.new_resolver, "9.9.9.9", 1);
+        add(&mut h, |v| &mut v.new_resolver, "9.9.9.9", 1);
+        assert!(has(&h, &en("Gui.Settings.Limit")));
+        add(&mut h, |v| &mut v.new_blocked, "8.8.8.8", 2);
+        let saved = store.state.borrow().settings.clone();
+        assert_eq!(
+            saved.custom_resolvers,
+            vec!["9.9.9.9".parse::<std::net::Ipv4Addr>().unwrap()]
+        );
+        assert_eq!(saved.blocked_addresses.len(), 1);
+        h.get_all_by_label("✖").next().unwrap().click();
+        settle(&mut h);
+        assert!(store.state.borrow().settings.custom_resolvers.is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        h.state_mut().import_path = dir.path().to_string_lossy().into_owned();
+        click(&mut h, "Gui.Settings.ImportButton");
+        assert!(has(&h, "settings.json"));
+        let mut old = Settings::default();
+        old.trace = true;
+        std::fs::write(
+            dir.path().join("settings.json"),
+            aidns_core::settings::to_document(&old),
+        )
+        .unwrap();
+        store.state.borrow_mut().settings.trace = false;
+        click(&mut h, "Gui.Settings.ImportButton");
+        assert!(store.state.borrow().settings.trace);
+    }
 }

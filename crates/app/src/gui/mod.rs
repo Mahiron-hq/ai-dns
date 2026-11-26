@@ -1,6 +1,10 @@
 //! The window: one status card, one big button, settings in two levels and a first-run guide.
 
-mod settings_view;
+pub mod settings_view;
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod ui_tests;
 pub mod worker;
 
 use std::time::Duration;
@@ -12,7 +16,15 @@ use aidns_core::text::{self, Lang};
 use eframe::egui::{self, Align2, Color32, RichText};
 
 use crate::runner::{self, Action};
+use settings_view::{Store, SystemStore};
 use worker::{Answer, Job, Message, Question};
+
+/// Starts an action in the background and returns its handle.
+pub type Starter = Box<dyn Fn(Action, Options, Lang, Box<dyn Fn() + Send>) -> Job>;
+
+fn system_starter() -> Starter {
+    Box::new(worker::start)
+}
 
 pub const GREEN: Color32 = Color32::from_rgb(46, 160, 67);
 pub const RED: Color32 = Color32::from_rgb(207, 34, 46);
@@ -87,13 +99,30 @@ pub struct App {
     status: Option<Status>,
     last_outcome: Option<Outcome>,
     last_action: Option<Action>,
+    follow_up: Option<(Action, Outcome)>,
     last_log: Option<String>,
     settings: settings_view::SettingsView,
+    store: std::rc::Rc<dyn Store>,
+    starter: Starter,
     show_details: bool,
 }
 
 impl App {
     pub fn new(lang: Lang, first_run: bool) -> App {
+        App::with(
+            lang,
+            first_run,
+            std::rc::Rc::new(SystemStore),
+            system_starter(),
+        )
+    }
+
+    pub fn with(
+        lang: Lang,
+        first_run: bool,
+        store: std::rc::Rc<dyn Store>,
+        starter: Starter,
+    ) -> App {
         App {
             lang,
             screen: if first_run {
@@ -108,8 +137,11 @@ impl App {
             status: None,
             last_outcome: None,
             last_action: None,
+            follow_up: None,
             last_log: None,
-            settings: settings_view::SettingsView::load(),
+            settings: settings_view::SettingsView::load(store.clone()),
+            store,
+            starter,
             show_details: false,
         }
     }
@@ -123,17 +155,28 @@ impl App {
             return;
         }
         self.events.clear();
-        self.steps.clear();
         self.last_outcome = None;
+        self.follow_up = None;
+        self.launch(ctx, action, options);
+    }
+
+    /// Refreshes the status after a run that did not report one, keeping that run's result shown.
+    fn check_after(&mut self, ctx: &egui::Context, finished: (Action, Outcome)) {
+        self.follow_up = Some(finished);
+        self.launch(ctx, Action::Status, Options::default());
+    }
+
+    fn launch(&mut self, ctx: &egui::Context, action: Action, options: Options) {
+        self.steps.clear();
         let repaint = ctx.clone();
-        self.job = Some(worker::start(
+        self.job = Some((self.starter)(
             action,
             Options {
                 now: aidns_system::unix_now(),
                 ..options
             },
             self.lang,
-            move || repaint.request_repaint(),
+            Box::new(move || repaint.request_repaint()),
         ));
     }
 
@@ -159,13 +202,18 @@ impl App {
         }
         if let Some((outcome, status, log, action)) = finished {
             self.job = None;
-            self.last_outcome = Some(outcome);
-            self.last_action = Some(action);
-            self.last_log = log;
+            if let Some((first, first_outcome)) = self.follow_up.take() {
+                self.last_action = Some(first);
+                self.last_outcome = Some(first_outcome);
+            } else {
+                self.last_outcome = Some(outcome);
+                self.last_action = Some(action);
+                self.last_log = log;
+            }
             if let Some(s) = status {
                 self.status = Some(*s);
             } else if action != Action::Status {
-                self.start(ctx, Action::Status, Options::default());
+                self.check_after(ctx, (action, outcome));
             }
         }
         if self.job.is_some() {
@@ -299,7 +347,7 @@ impl App {
                     .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.Settings")))
                     .clicked()
                 {
-                    self.settings = settings_view::SettingsView::load();
+                    self.settings = settings_view::SettingsView::load(self.store.clone());
                     self.screen = Screen::Settings;
                 }
             });
@@ -603,40 +651,57 @@ pub fn run_background_check() -> i32 {
         options,
         Box::new(move |cc| {
             apply_style(&cc.egui_ctx);
-            Ok(Box::new(BackgroundCheck::new(lang)))
+            Ok(Box::new(BackgroundCheck::new(
+                lang,
+                std::rc::Rc::new(SystemStore),
+                move |stop| {
+                    let platform = aidns_system::current();
+                    match aidns_probe::LiveNetwork::system() {
+                        Ok(network) => crate::schedule::run_check(
+                            &crate::runner::Context {
+                                platform: platform.as_ref(),
+                                network: &network,
+                                lang,
+                            },
+                            &stop,
+                            true,
+                        ),
+                        Err(_) => crate::schedule::CheckResult::Broken,
+                    }
+                },
+                Box::new(move |result| crate::schedule::report_check(result, lang)),
+            )))
         }),
     );
     if result.is_ok() { 0 } else { 1 }
 }
 
-struct BackgroundCheck {
+pub struct BackgroundCheck {
     lang: Lang,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     result: std::sync::mpsc::Receiver<crate::schedule::CheckResult>,
     done: Option<crate::schedule::CheckResult>,
     turned_off: bool,
+    store: std::rc::Rc<dyn Store>,
+    report: Box<dyn Fn(crate::schedule::CheckResult)>,
 }
 
 impl BackgroundCheck {
-    fn new(lang: Lang) -> Self {
+    pub fn new(
+        lang: Lang,
+        store: std::rc::Rc<dyn Store>,
+        check: impl FnOnce(
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ) -> crate::schedule::CheckResult
+        + Send
+        + 'static,
+        report: Box<dyn Fn(crate::schedule::CheckResult)>,
+    ) -> Self {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (sender, result) = std::sync::mpsc::channel();
         let flag = stop.clone();
         std::thread::spawn(move || {
-            let platform = aidns_system::current();
-            let outcome = match aidns_probe::LiveNetwork::system() {
-                Ok(network) => crate::schedule::run_check(
-                    &crate::runner::Context {
-                        platform: platform.as_ref(),
-                        network: &network,
-                        lang,
-                    },
-                    &flag,
-                    true,
-                ),
-                Err(_) => crate::schedule::CheckResult::Broken,
-            };
-            let _ = sender.send(outcome);
+            let _ = sender.send(check(flag));
         });
         BackgroundCheck {
             lang,
@@ -644,6 +709,8 @@ impl BackgroundCheck {
             result,
             done: None,
             turned_off: false,
+            store,
+            report,
         }
     }
 }
@@ -654,7 +721,7 @@ impl eframe::App for BackgroundCheck {
             && let Ok(result) = self.result.try_recv()
         {
             self.done = Some(result);
-            crate::schedule::report_check(result, self.lang);
+            (self.report)(result);
             if matches!(
                 result,
                 crate::schedule::CheckResult::AllWork | crate::schedule::CheckResult::NotEnabled
@@ -690,12 +757,9 @@ impl eframe::App for BackgroundCheck {
                         .button(text::get(self.lang, "Gui.Background.TurnOff"))
                         .clicked()
                 {
-                    let platform = aidns_system::current();
-                    let mut state = runner::settings(platform.as_ref());
+                    let mut state = self.store.load();
                     state.settings.auto_check.enabled = false;
-                    let _ = aidns_core::flow::save_settings(platform.as_ref(), &mut state, true);
-                    let _ = crate::schedule::unregister();
-                    self.turned_off = true;
+                    self.turned_off = self.store.save(&mut state).is_ok();
                 }
                 if self.done.is_some()
                     && ui

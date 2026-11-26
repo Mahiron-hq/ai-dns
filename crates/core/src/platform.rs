@@ -177,6 +177,8 @@ pub mod fake {
         /// Operations called, in order.
         pub calls: Vec<String>,
         pub next_id: u32,
+        /// Writes to this path succeed this many more times, then fail.
+        pub write_budget: Option<(String, usize)>,
     }
 
     pub struct FakePlatform {
@@ -208,7 +210,7 @@ pub mod fake {
                     split: true,
                     doh: false,
                     ipv6_toggle: false,
-                    browser_policies: false,
+                    browser_policies: true,
                 },
             }
         }
@@ -380,10 +382,16 @@ pub mod fake {
         }
         fn write_file(&self, path: &str, content: &[u8]) -> SysResult<()> {
             self.call("write_file")?;
-            self.state
-                .borrow_mut()
-                .files
-                .insert(path.to_string(), content.to_vec());
+            let mut state = self.state.borrow_mut();
+            if let Some((limited, left)) = state.write_budget.as_mut()
+                && limited == path
+            {
+                if *left == 0 {
+                    return Err(SysError::Failed(format!("{path}: disk full")));
+                }
+                *left -= 1;
+            }
+            state.files.insert(path.to_string(), content.to_vec());
             Ok(())
         }
         fn remove_file(&self, path: &str) -> SysResult<()> {
