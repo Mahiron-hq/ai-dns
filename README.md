@@ -1,227 +1,371 @@
 <div align="center">
 
-# ai-dns
+# AI-DNS
 
-**Подбор рабочего smart DNS для ChatGPT, Claude и Gemini двойным щелчком с точным откатом**
+**Подбор рабочего smart DNS для ChatGPT, Claude, Gemini и других AI-сервисов с точным откатом**
+<br>
+**Finds a working smart DNS for ChatGPT, Claude, Gemini and other AI services, with exact rollback**
 
 [![Release](https://img.shields.io/github/v/release/Mahiron-hq/ai-dns?style=flat-square&label=release)](https://github.com/Mahiron-hq/ai-dns/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mahiron-hq/ai-dns/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Mahiron-hq/ai-dns/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](#)
-[![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE?style=flat-square&logo=powershell&logoColor=white)](https://learn.microsoft.com/powershell/)
-[![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen?style=flat-square)](#)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-555?style=flat-square)](#установка)
+
+### [Скачать / Download](https://github.com/Mahiron-hq/ai-dns/releases/latest)
+
+**[Русский](#русский)** · **[English](#english)**
 
 </div>
 
 | | |
 |---|---|
-| Платформа | Windows 10/11, PowerShell 5.1 |
-| Лицензия | Apache-2.0 |
-| Скачать | [Releases](https://github.com/Mahiron-hq/ai-dns/releases/latest) |
-| Язык | русский |
+| Платформы / Platforms | Windows 10 1809+ и 11 (x64, ARM64); Ubuntu 22.04+, Debian 12+, Fedora 40+, Mint 21+, Arch |
+| Лицензия / License | Apache-2.0 |
+| Скачать / Download | [Releases](https://github.com/Mahiron-hq/ai-dns/releases/latest) |
+| Языки / Languages | русский, English |
 
 ---
 
+## Русский
+
 Smart DNS отвечает на запросы к сервисам с региональными ограничениями адресом своего прокси, и
-ChatGPT, Claude и Gemini видят регион прокси, а не ваш. Таких серверов много, и они постоянно
-появляются и исчезают. ai-dns за несколько секунд проверяет все известные серверы, открывает каждый
-сервис через прокси, который сервер действительно выдаёт, и включает лучший. Настройки, которые были
-до первого изменения, сохраняются, а откат возвращает их и не трогает то, что ai-dns не создавал.
+ChatGPT, Claude и Gemini видят регион прокси, а не ваш. Таких серверов много, они появляются и
+исчезают. AI-DNS за минуту проверяет все известные серверы, открывает каждый сервис через прокси,
+который сервер действительно выдаёт, и включает лучший. Всё, что программа меняет, она записывает и
+при выключении возвращает именно это, не трогая того, что сделали вы или другие программы.
 
-> **Перед началом.** Сервер, выбранный системным DNS, видит все домены, которые вы открываете. DNS
-> меняет регион, который видит сервис, но не ваш аккаунт: заблокированный аккаунт останется
-> заблокированным. Если провайдер сбрасывает TLS-соединения по имени сайта (фильтрация ТСПУ), DNS не
-> поможет, и ai-dns прямо об этом сообщит.
+> **Перед началом.** Выбранный smart DNS видит домены сервисов, которые через него идут. DNS меняет
+> регион, который видит сервис, но не ваш аккаунт: заблокированный аккаунт останется
+> заблокированным. Если провайдер сбрасывает соединения по имени сайта (фильтрация ТСПУ), DNS не
+> поможет, и AI-DNS прямо об этом скажет.
 
-![AI-DNS Enable](docs/demo-ru.gif)
+### Возможности
+
+- Одна кнопка «Включить»: поиск, проверка и включение лучшего сервера с запасным.
+- По умолчанию через smart DNS идут только домены проверяемых сервисов, остальной интернет
+  работает через ваш обычный DNS.
+- Настоящая проверка: каждый сервис открывается через прокси сервера, проверяются регион, ответы
+  API, сертификаты, сбросы TLS и обрывы на середине загрузки.
+- Точный откат: записывается каждое изменение, и выключение возвращает только то, что изменила
+  программа.
+- Уживается с zapret, GoodbyeDPI, VPN и локальными DNS-прокси: при них программа сама переходит
+  в бережный режим и предупреждает о возможных конфликтах.
+- Перехват DNS провайдером распознаётся, и тогда серверы проверяются и используются через
+  DNS-over-HTTPS.
+- Автоматическая проверка по расписанию с окном, в котором её можно сразу остановить или выключить.
+- Окно и командная строка, русский и английский язык.
 
 ### Установка
 
-1. Скачайте `ai-dns-<версия>-windows.zip` из [последнего релиза](https://github.com/Mahiron-hq/ai-dns/releases/latest).
-2. Нажмите на ZIP правой кнопкой, откройте **Свойства**, отметьте **Разблокировать** и нажмите
-   **OK**. Иначе Windows будет спрашивать подтверждение перед каждым `.bat`-файлом.
-3. Распакуйте архив в папку, которая не будет перемещаться, например `C:\Tools\ai-dns`.
-4. Запустите `AI-DNS-Enable.bat` двойным щелчком и разрешите права администратора.
-5. Перезапустите браузер.
+**Windows.** Скачайте `ai-dns-<версия>-windows-x64-setup.exe` (или `-arm64-setup.exe` для
+компьютеров на ARM) из [последнего релиза](https://github.com/Mahiron-hq/ai-dns/releases/latest) и
+запустите. Без установки: архив `ai-dns-<версия>-windows-x64.zip`, распакуйте и запустите
+`AI-DNS.exe`.
 
-Если сервис перестал открываться, снова запустите `AI-DNS-Enable.bat`, а чтобы начать с чистого
-состояния, запустите `AI-DNS-Update.bat`. После успешного завершения окно закрывается через 20 секунд,
-любая клавиша закрывает его сразу.
+**Linux.** Пакеты `.deb` (Ubuntu, Debian, Mint) и `.rpm` (Fedora) ставятся обычным способом,
+например `sudo apt install ./ai-dns-<версия>-linux-x64.deb`. Для остальных систем есть архив
+`.tar.gz`. Окно запускается командой `ai-dns-gui` или из меню, командная строка – `ai-dns`.
 
-**Новая версия.** Когда выходит новый релиз, ai-dns один раз сообщает о нём перед началом Enable,
-Disable или Update и предлагает открыть страницу загрузки. Распакуйте новый архив в ту же папку с
-заменой файлов: ваш `settings.json` в архив не входит и останется как есть.
+Проверить файл можно по `SHA256SUMS.txt` из того же релиза и по подписи сборки GitHub:
+`gh attestation verify <файл> -R Mahiron-hq/ai-dns`.
 
-**Удаление.** Запустите `AI-DNS-Disable.bat`, затем удалите папку.
+### Как пользоваться
 
-### Скрипты
+При первом запуске окно в три шага спросит, какие сервисы нужны, и предложит включить. Дальше
+всё делается одной большой кнопкой: «Включить» или «Выключить». Карточка сверху показывает, что
+работает и через какой сервер. «Проверить» ничего не меняет, «Найти заново» подбирает сервер
+по свежим спискам и переключается, только если нашёлся рабочий. После включения программа назовёт
+открытые браузеры: их нужно перезапустить, иначе они продолжат держать старые соединения.
 
-| Скрипт | Что делает |
+Окну нужны права администратора, их запрос появляется один раз при запуске.
+
+**Настройки** разделены на два уровня. В «Основных»: режим каждого сервиса (обязательный,
+желательный, не проверять), язык, автоматическая проверка и архив для поддержки. «Для опытных»:
+режим применения, что менять в системе, записи `hosts`, свои домены и серверы, исключённые
+адреса, закреплённый провайдер, папка логов и перенос настроек из 3.x.
+
+**Режимы сервисов.** Сервер выбирается, только если он открывает каждый **обязательный** сервис
+(сам или через отдельный маршрут). **Желательные** учитываются при выборе. По умолчанию
+обязательны ChatGPT и Claude; GitHub Copilot и Cursor желательны; Microsoft Copilot и Grok не
+проверяются, пока вы их не включите.
+
+**Командная строка** (`ai-dns-cli.exe` в Windows, `ai-dns` в Linux):
+
+| Команда | Что делает |
 |---|---|
-| `AI-DNS-Enable.bat` | Проверяет серверы, включает лучший с резервным и проверяет результат |
-| `AI-DNS-Disable.bat` | Восстанавливает сохранённые настройки и удаляет все следы ai-dns |
-| `AI-DNS-Update.bat` | Полный откат, затем удаление кэша списков и собранного модуля, затем подбор с нуля по свежим спискам |
-| `AI-DNS-Settings.bat` | Открывает меню настроек: обязательные сервисы, свои домены, ключи по умолчанию и остальное |
+| `enable` | Найти лучший сервер и включить. `--test-only` только проверяет и ничего не пишет, `--dry-run` пишет в лог то, что изменил бы |
+| `update` | Скачать списки заново и переключиться, только если найден рабочий сервер |
+| `disable` | Вернуть всё, что изменила программа. `--full` дополнительно, после подтверждения, сбрасывает адаптеры, которые смотрят на smart DNS без записи, и удаляет закомментированные строки `hosts` |
+| `status` | Показать настройки и проверить каждый сервис, `--json` для скриптов |
+| `report` | Сохранить архив для поддержки: логи, настройки и записи изменений без имени компьютера и пользователя |
 
-### Настройки
-
-`AI-DNS-Settings.bat` открывает меню, которым управляют стрелки, `Enter`, `пробел`, `Del` и `Esc`;
-цифры переходят к пункту. Каждое изменение сразу сохраняется в `settings.json` рядом со скриптами.
-Disable и Update этот файл не трогают.
-
-| Раздел | Что можно изменить |
-|---|---|
-| Сервисы и домены | Режим каждого сервиса: **Обязательный**, **Желательный** или **Не проверять**. По умолчанию ChatGPT и Claude обязательные, остальные желательные. Здесь же добавляются свои домены |
-| Ключи по умолчанию | `-TestOnly`, `-DryRun`, `-Trace`, `-Offline`, `-Full`, `-EnableIPv6` и `-ResetNetwork`, которые включаются при каждом запуске тех действий, где они имеют смысл |
-| Что менять в системе | IPv6 на адаптерах, «безопасный DNS» браузеров, записи `hosts`, маршрутизация NRPT и шаблоны DoH Windows; любую часть можно не трогать. Disable всегда возвращает всё |
-| DNS-серверы | Свои адреса smart DNS, исключённые провайдеры и адреса, а также закреплённый провайдер, который становится основным, если открывает все обязательные сервисы |
-| Язык, лог и окно | Язык окон, папка для логов, сколько окно остаётся открытым после успеха и уведомление о новой версии |
-| Проверить состояние | Показывает текущие DNS и правила NRPT и проверяет каждый сервис через системный DNS. Ничего не меняет и не требует прав администратора |
-| Запустить | Включить, проверить без изменений, обновить или выключить с текущими настройками |
-
-**Режимы сервисов.** Серверы выбираются, только если они открывают каждый **обязательный** сервис:
-сам основной сервер или через маршрут NRPT. **Желательные** сервисы учитываются при выборе. Сервис в
-режиме **Не проверять** не учитывается.
-
-**Свои домены.** Добавить можно любой сайт, например `perplexity.ai`. Домен проверяется при
-добавлении: правильное имя, не пересекается со встроенными сервисами, есть адрес в DNS. Он
-добавляется как обязательный и проверяется строго: ответ DNS, правильный сертификат, полностью
-загружающаяся страница, а HTTP 403 и 451 считаются блокировкой (проверка ботов Cloudflare не
-считается). Если обязательный сервис не открывает ни один сервер, Enable прямо называет виновника и
-предлагает удалить его или сделать желательным и сразу продолжить без повторного опроса. В меню такой
-сервис помечается и убирается одной клавишей.
-
-### Запуск из PowerShell
-
-```powershell
-.\AI-DNS.ps1 -Action Enable -TestOnly      # проверить серверы, ничего не меняя
-.\AI-DNS.ps1 -Action Enable                # включить лучший сервер
-.\AI-DNS.ps1 -Action Update                # откат, очистка кэшей, подбор с нуля
-.\AI-DNS.ps1 -Action Disable -Full         # откат с максимальной очисткой
-.\AI-DNS.ps1 -Action Status                # показать настройки и проверить каждый сервис
-.\AI-DNS.ps1 -Action Settings              # открыть меню настроек
-```
-
-`.bat`-файлы передают аргументы дальше, поэтому `AI-DNS-Enable.bat -TestOnly` тоже работает. Ключи,
-указанные здесь, добавляются к ключам по умолчанию из настроек.
-
-### Ключи
-
-| Ключ | Для чего | Действие |
-|---|---|---|
-| `-TestOnly` | Enable | Проверить и упорядочить серверы, ничего не меняя и не записывая; права администратора не нужны |
-| `-DryRun` | Enable, Disable, Update | Выполнить все проверки, но изменения только записать в лог |
-| `-Trace` | все | Записывать в лог каждый DNS-запрос, HTTPS-проверку и изменение с состоянием до и после |
-| `-Offline` | Enable, Update | Не скачивать списки провайдеров, использовать встроенный список и кэш |
-| `-Full` | Disable, Update | Сбросить все адаптеры на DHCP, удалить закомментированные записи hosts, удалить служебную папку даже после ошибок |
-| `-EnableIPv6` | Disable, Update | Включить IPv6 на всех адаптерах, а не только там, где его выключил ai-dns |
-| `-ResetNetwork` | Disable | Дополнительно сбросить Winsock и TCP/IP, потребуется перезагрузка |
-| `-Language en\|ru` | все | Язык сообщений, по умолчанию берётся из настроек, затем из языка Windows |
-| `-LogDirectory <путь>` | все | Куда писать лог, по умолчанию из настроек, затем `%ProgramData%\AIDNS\logs` |
-| `-NoWait` | все | Закрыть окно сразу после завершения |
-| `-NoUpdateCheck` | Enable, Disable, Update | Не проверять, вышла ли новая версия |
-
-### Как это работает
-
-1. **Списки провайдеров.** Встроенный [`src/providers.json`](src/providers.json) объединяется с
-   двумя удалёнными списками: `providers.json` из этого репозитория и общим списком
-   [DnsSwitch](https://github.com/WhIteGh0s1/DnsSwitch). Каждый скачивается с GitHub с зеркалом
-   jsDelivr и хранится в кэше 6 часов, а при неудачной загрузке используется старая копия. Записи с
-   общим адресом или именем объединяются в одного провайдера. Добавляются свои серверы из настроек.
-2. **Поиск адресов.** Актуальные адреса каждого провайдера узнаются по его именам и именам DoH через
-   публичные DNS, поэтому провайдер, переехавший на новые серверы, всё равно будет найден.
-3. **Эталонные ответы.** Каждый сервис разрешается через DNS Яндекса, Google и Cloudflare, чтобы
-   знать его настоящие адреса и отличать прокси от прямого ответа.
-4. **Опрос DNS.** Все кандидаты опрашиваются одним пакетом с одного UDP-сокета. Весь опрос занимает
-   не больше двух раундов по 1,5 секунды, сколько бы серверов ни было недоступно.
-5. **HTTPS-проверки.** Каждый сервис открывается по адресу, который выдал сервер. Проверяются регион
-   Cloudflare из `/cdn-cgi/trace`, ответы API OpenAI, Anthropic и Gemini на фиктивный ключ, передачи,
-   застревающие на середине (замедление ТСПУ), сбросы TLS по имени сайта и подменённые сертификаты.
-   Сертификаты проверяются всегда, по непроверенному соединению ничего не отправляется.
-6. **Выбор.** Серверы упорядочиваются по открываемым сервисам, причём обязательный сервис весит
-   больше всех желательных вместе, затем по задержке DNS и TLS. Основным становится лучший сервер,
-   открывающий все обязательные сервисы, резервным становится следующий, открывающий те же сервисы.
-   Сервисы, которые основной не открывает, направляются на другой сервер через NRPT.
-7. **Применение и проверка.** После изменений из таблицы ниже DNS-кэш очищается, и каждый сервис
-   проверяется ещё раз через системный DNS, то есть так, как его видят приложения.
-
-Если ни один сервер не работает, ничего не применяется. Адаптер, который всё ещё указывает на
-неработающий smart DNS, возвращается к исходным серверам.
+Общие ключи: `--language ru|en`, `--non-interactive`. Коды завершения: 0 успешно, 1 ошибка,
+2 нет рабочего сервера (ничего не изменено), 3 завершено с замечаниями, 4 уже идёт другой
+запуск, 5 прервано, 6 отменено.
 
 ### Что меняется в системе
 
-| Настройка | Enable | Disable |
+| Что | Windows | Linux |
 |---|---|---|
-| IPv4 DNS физических адаптеров со шлюзом | основной и резервный сервер | сохранённые серверы или DHCP |
-| IPv6 на этих адаптерах | выключается, чтобы AAAA-ответы провайдера не шли в обход прокси | включается там, где его выключил ai-dns |
-| Правила NRPT (комментарий `AIDNS`) | маршрутизация отдельных сервисов при необходимости | удаляются |
-| Шаблоны DoH Windows (Windows 11) | добавляются для серверов с DoH, с откатом на UDP | удаляются |
-| Политики Chrome, Edge, Brave и Firefox | встроенный «безопасный DNS» выключен | возвращаются сохранённые значения |
-| Записи `hosts` для проверяемых сервисов | комментируются меткой `# AIDNS-disabled:` | раскомментируются (с `-Full` удаляются) |
-| `%ProgramData%\AIDNS` | копия, состояние, кэш, логи | удаляется |
+| Маршрут доменов сервисов (по умолчанию) | правила NRPT с меткой `AIDNS` | `/etc/systemd/resolved.conf.d/ai-dns.conf` с доменами маршрутизации |
+| DNS адаптеров (полный режим) | основной и запасной сервер на адаптерах со шлюзом | весь DNS через drop-in или `/etc/resolv.conf` |
+| IPv6 (полный режим) | выключается там, где AAAA-ответы шли бы мимо прокси | не меняется |
+| DNS-over-HTTPS | шаблоны DoH Windows 11 для выбранных серверов | не меняется |
+| «Безопасный DNS» браузеров | политики Chrome, Chromium, Edge, Brave, Firefox | `ai-dns.json` в каталогах политик Chrome, Chromium, Edge, Brave |
+| Записи `hosts` для сервисов | комментируются меткой `# AIDNS-disabled:` | так же |
+| Данные программы | `%ProgramData%\AI-DNS` | `/var/lib/ai-dns`, настройки в `/etc/ai-dns` |
 
-Все строки, кроме первой и последней, можно отключить в настройках. Резервная копия записывается один
-раз, перед первым изменением, и повторные запуски её не перезаписывают. Откат возвращает только то,
-что изменил ai-dns: настройку, которую поменяли после включения, или похожую, но созданную не ai-dns,
-он оставляет как есть и сообщает об этом. VPN и виртуальные адаптеры не затрагиваются. Изменять
-служебную папку могут только администраторы: в ней лежат собранная сборка,
-которую загружает процесс с повышенными правами, и копия, по которой восстанавливается реестр. Копии
-версии 2.x тоже читаются.
+Всё, кроме данных программы, можно отключить в настройках. Каждое изменение записывается до того,
+как сделано, и подтверждается после. Если запуск прервался, следующий сначала откатывает
+незавершённое. Откат возвращает настройку, только если в ней всё ещё стоит значение AI-DNS; если её
+поменяли после включения, она остаётся как есть, и программа сообщает об этом. DNSSEC и
+DNS-over-TLS в Linux не трогаются, VPN и виртуальные адаптеры тоже.
 
-### Провайдеры
+### Как это работает
 
-Встроенный список включает Comss.one, GeoHide (Россия, Европа, США), Zapret DNS, DNS-AI, Malw.link,
-Astracat, Mafioznik, XyZ DNS, Bez mezhau, WebShift DNS, Xbox DNS, общий пул шлюзов и иранские
-антисанкционные Shecan, Begzar и Electro, всего 57 адресов. Серверы, которые не отвечают или не
-открывают ни одного сервиса, отсеиваются автоматически, поэтому список составлен с запасом.
+1. **Списки серверов.** Встроенный подписанный список объединяется со списком из этого
+   репозитория (проверяется подпись Ed25519) и, если включено, с общим списком
+   [DnsSwitch](https://github.com/WhIteGh0s1/DnsSwitch). Списки кэшируются на 6 часов, устаревший
+   кэш используется не дольше 14 дней.
+2. **Эталонные ответы.** Каждый сервис разрешается через публичные DNS, чтобы отличать прокси от
+   прямого ответа.
+3. **Опрос.** Все серверы опрашиваются параллельно; при перехвате порта 53 используется
+   DNS-over-HTTPS.
+4. **Проверка сервисов.** Каждый сервис открывается по адресу, который выдал сервер: регион
+   Cloudflare, ответы API, сертификаты, сбросы и зависания загрузки. По непроверенному соединению
+   ничего не отправляется.
+5. **Выбор и применение.** Лучший сервер, открывающий все обязательные сервисы, становится
+   основным, следующий – запасным. Сервисы, которые основной не открывает, направляются на другой
+   сервер отдельным маршрутом. После применения каждый сервис проверяется ещё раз через системный DNS.
 
-Чтобы добавить или обновить провайдера, отредактируйте [`src/providers.json`](src/providers.json).
-Формат описан в [`src/providers.schema.json`](src/providers.schema.json) и проверяется в CI. Все
-установленные копии подхватят изменение из репозитория в течение 6 часов, без нового релиза.
+### zapret, GoodbyeDPI, VPN
 
-### Тестирование
+Если запущен zapret, GoodbyeDPI, ByeDPI, SpoofDPI, Cloudflare WARP или локальный DNS-прокси,
+AI-DNS не трогает DNS адаптеров и направляет через smart DNS только домены сервисов. Если в
+списке хостов zapret есть домены сервисов, программа предупредит: такие соединения пойдут
+через zapret мимо прокси. Включённый VPN может вести трафик в обход smart DNS, об этом тоже будет
+предупреждение.
 
-В `tests/manual` лежат копии трёх скриптов для ручной проверки. Каждая пишет подробный лог в
-`tests/manual/logs`:
+### Переход с 3.x
 
-| Копия | Меняет настройки | Лог |
-|---|---|---|
-| `AI-DNS-*-Trace.bat` | да | каждый запрос, проверка и изменение с состоянием до и после |
-| `AI-DNS-*-DryRun.bat` | нет, изменения только записываются | то же, каждое пропущенное изменение помечено `[пробный запуск]` |
+Ставьте 4.0 поверх. Окно покажет, что включён AI-DNS 3.x: при первом включении или выключении
+программа примет изменения 3.x под свой учёт, и «Выключить» вернёт и их. Настройки 3.x переносятся в «Для опытных» → «Настройки AI-DNS 3.x».
+Старую папку 3.x после этого можно удалить.
 
-Автотесты в `tests/*.Tests.ps1` написаны на [Pester 5](https://pester.dev) и сетевые настройки не
-трогают:
+### Частые вопросы
 
-```powershell
-Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser
-Invoke-Pester -Path .\tests
-```
+**Браузер пишет «Управляется вашей организацией».** Это из-за политики, которая выключает
+встроенный «безопасный DNS» браузера: иначе браузер ходил бы в обход системного DNS. После
+выключения AI-DNS надпись пропадает. Политику можно не ставить: «Для опытных» → «Что AI-DNS может
+менять».
 
-### Для разработчиков
+**Gemini «работает», но после входа пишет, что недоступен.** Веб-версия Gemini проверяет регион
+ещё раз после входа в аккаунт, и снаружи это не проверить. Поэтому Gemini помечается как
+«скорее всего работает», а не «работает».
 
-| Инструмент | Что делает |
-|---|---|
-| `tools\Build-Release.ps1` | Собирает `dist\ai-dns-<версия>-windows.zip` только из файлов, нужных для работы, и `dist\SHA256SUMS.txt`. Все файлы должны быть закоммичены |
-| `tools\Record-Demo.ps1 -LogPath <лог>` | Делает демонстрационный GIF в `docs\` из лога настоящего запуска. Ничего не запускает; DNS до запуска, предупреждения о VPN и пути логов убираются. Нужен Python 3 с Pillow |
+**После включения сервис всё ещё не открывается.** Перезапустите браузер полностью, включая
+фоновые процессы. Если не помогло, нажмите «Найти заново».
 
-### Требования
+**Windows показывает предупреждение SmartScreen.** Файлы пока не подписаны сертификатом. Проверить
+их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
 
-- Windows 10 или 11 (включая Home)
-- Windows PowerShell 5.1 и .NET Framework 4.7 или новее (входят в систему)
-- Учётная запись администратора
+**Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
+Windows или пакетный менеджер. Удаление само выполняет выключение и убирает проверку по расписанию.
 
-### Коды завершения
+### Сборка из исходников
 
-| Код | Значение |
-|---|---|
-| 0 | Успешно; для Status все обязательные сервисы работают |
-| 1 | Ошибка, подробности в окне и в логе |
-| 2 | Нет серверов, открывающих обязательные сервисы, ничего не изменено |
-| 3 | Завершено с замечаниями, см. предупреждения; для Status не работает обязательный сервис |
-| 1223 | Запрос прав администратора отменён, ничего не изменено |
+Нужен Rust stable. `cargo build --release -p ai-dns` собирает `AI-DNS` и `ai-dns-cli`,
+`cargo test --workspace` запускает тесты, `cargo run -p xtask -- dist` собирает файлы релиза
+(в Windows нужен [Inno Setup 6](https://jrsoftware.org/isinfo.php)). В Linux для окна нужны
+`libxkbcommon-dev` и `libwayland-dev`.
+
+### Конфиденциальность и безопасность
+
+Программа ничего не отправляет автору: см. [PRIVACY.md](PRIVACY.md). Об уязвимостях сообщайте по
+[SECURITY.md](SECURITY.md), как помочь проекту – в [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Благодарности
+
+Идея Linux-версии впервые появилась в форке [Zortran/ai-dns](https://github.com/Zortran/ai-dns),
+спасибо его автору. Linux-версия в AI-DNS 4.0 написана заново, с учётом опыта этого форка.
+
+### Изменения
+
+Все изменения по версиям – в [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## Лицензия
+## English
 
-[Apache License 2.0](LICENSE). Copyright 2026 Lev Burmistrov (Mahiron-hq).
+A smart DNS answers queries for region-restricted services with the address of its own proxy, so
+ChatGPT, Claude and Gemini see the proxy's region instead of yours. There are many such servers,
+and they come and go. AI-DNS checks every known server in about a minute, opens each service
+through the proxy that the server really returns, and turns the best one on. It records every
+change it makes and, when turned off, reverts exactly those, leaving alone what you or other
+programs changed.
+
+> **Before you start.** The chosen smart DNS sees the domains of the services routed through it.
+> DNS changes the region a service sees, not your account: a blocked account stays blocked. If
+> your provider resets connections by site name (DPI filtering), DNS cannot help, and AI-DNS says
+> so.
+
+### Features
+
+- One "Turn on" button: search, checks, and the best server with a fallback.
+- By default only the checked services' domains go to the smart DNS; everything else keeps your
+  usual DNS.
+- Real checks: every service is opened through the server's proxy, with region, API answers,
+  certificates, TLS resets and stalled downloads checked.
+- Exact rollback: every change is recorded, and turning off reverts only what the program changed.
+- Works next to zapret, GoodbyeDPI, VPNs and local DNS proxies: it switches to a careful mode on
+  its own and warns about conflicts.
+- DNS interception by the provider is detected, and servers are then checked and used over
+  DNS-over-HTTPS.
+- Scheduled checks, with a window that can stop them or switch them off at once.
+- A window and a command line, in English and Russian.
+
+### Install
+
+**Windows.** Download `ai-dns-<version>-windows-x64-setup.exe` (or `-arm64-setup.exe` for ARM
+computers) from the [latest release](https://github.com/Mahiron-hq/ai-dns/releases/latest) and run
+it. Portable: unpack `ai-dns-<version>-windows-x64.zip` and run `AI-DNS.exe`.
+
+**Linux.** Install the `.deb` (Ubuntu, Debian, Mint) or `.rpm` (Fedora) package as usual, for
+example `sudo apt install ./ai-dns-<version>-linux-x64.deb`. Other systems can use the `.tar.gz`
+archive. Start the window with `ai-dns-gui` or from the menu; the command line is `ai-dns`.
+
+Check a file against `SHA256SUMS.txt` from the same release and the GitHub build attestation:
+`gh attestation verify <file> -R Mahiron-hq/ai-dns`.
+
+### Usage
+
+On the first start a three-step guide asks which services you need and offers to turn AI-DNS on.
+After that one big button does the job: "Turn on" or "Turn off". The card at the top shows what
+works and through which server. "Check" changes nothing; "Find again" downloads fresh lists and
+switches only if a working server is found. After turning on, the program names the open
+browsers: restart them, or they keep their old connections.
+
+The window needs administrator rights and asks for them once, at start.
+
+**Settings** come in two levels. "Basic": the mode of each service (required, preferred, not
+checked), language, scheduled checks and the support archive. "Advanced": apply mode, what to
+change in the system, `hosts` entries, your own domains and servers, excluded addresses, a pinned
+provider, the log folder and import of 3.x settings.
+
+**Service modes.** A server is chosen only if it opens every **required** service (by itself or
+through a separate route). **Preferred** services count when ranking. By default ChatGPT and
+Claude are required; GitHub Copilot and Cursor are preferred; Microsoft Copilot and Grok are not
+checked until you turn them on.
+
+**Command line** (`ai-dns-cli.exe` on Windows, `ai-dns` on Linux):
+
+| Command | What it does |
+|---|---|
+| `enable` | Find the best server and turn it on. `--test-only` checks only and writes nothing, `--dry-run` logs what it would change |
+| `update` | Download the lists again and switch only if a working server is found |
+| `disable` | Revert everything the program changed. `--full` also, after confirmation, resets adapters that point at a smart DNS without a record and deletes commented `hosts` lines |
+| `status` | Show the configuration and check every service, `--json` for scripts |
+| `report` | Save a support archive: logs, settings and the change record, without computer and user names |
+
+Global options: `--language en|ru`, `--non-interactive`. Exit codes: 0 success, 1 failure,
+2 no working server (nothing changed), 3 finished with remarks, 4 another run is in progress,
+5 interrupted, 6 cancelled.
+
+### What changes in the system
+
+| What | Windows | Linux |
+|---|---|---|
+| Route for the services' domains (default) | NRPT rules marked `AIDNS` | `/etc/systemd/resolved.conf.d/ai-dns.conf` with routing domains |
+| Adapter DNS (full mode) | primary and fallback server on adapters with a gateway | all DNS through the drop-in or `/etc/resolv.conf` |
+| IPv6 (full mode) | switched off where AAAA answers would bypass the proxy | unchanged |
+| DNS-over-HTTPS | Windows 11 DoH templates for the chosen servers | unchanged |
+| Browser "secure DNS" | Chrome, Chromium, Edge, Brave, Firefox policies | `ai-dns.json` in the Chrome, Chromium, Edge and Brave policy folders |
+| `hosts` entries for the services | commented out with `# AIDNS-disabled:` | the same |
+| Program data | `%ProgramData%\AI-DNS` | `/var/lib/ai-dns`, settings in `/etc/ai-dns` |
+
+Everything except the program data can be switched off in the settings. Each change is recorded
+before it is made and confirmed after. If a run was interrupted, the next one first reverts the
+unfinished part. Rollback reverts a setting only while it still holds the AI-DNS value; if it was
+changed after turning on, it is left as is and reported. DNSSEC and DNS-over-TLS on Linux are never
+touched, and neither are VPN and virtual adapters.
+
+### How it works
+
+1. **Server lists.** The bundled signed list is merged with the list from this repository (its
+   Ed25519 signature is checked) and, if enabled, the shared
+   [DnsSwitch](https://github.com/WhIteGh0s1/DnsSwitch) list. Lists are cached for 6 hours; a stale
+   cache is used for at most 14 days.
+2. **Reference answers.** Each service is resolved through public DNS to tell a proxy from a
+   direct answer.
+3. **Probing.** All servers are queried in parallel; when port 53 is intercepted, DNS-over-HTTPS
+   is used.
+4. **Service checks.** Each service is opened at the address the server returned: Cloudflare
+   region, API answers, certificates, resets and stalled downloads. Nothing is sent over an
+   unverified connection.
+5. **Choice and apply.** The best server that opens every required service becomes the primary,
+   the next one the fallback. Services the primary does not open get a separate route. After
+   applying, every service is checked again through the system DNS.
+
+### zapret, GoodbyeDPI, VPN
+
+When zapret, GoodbyeDPI, ByeDPI, SpoofDPI, Cloudflare WARP or a local DNS proxy is running, AI-DNS
+leaves the adapter DNS alone and routes only the services' domains to the smart DNS. If the
+zapret host list contains a service domain, the program warns that those connections go through
+zapret and bypass the proxy. A connected VPN may route traffic around the smart DNS, which is
+reported too.
+
+### Moving from 3.x
+
+Install 4.0 over it. The window shows that AI-DNS 3.x is on: the first "Turn on" or "Turn off" takes
+the 3.x changes into the program's own record, and "Turn off" reverts them as well. 3.x settings can be imported in "Advanced" → "Settings of AI-DNS 3.x".
+The old 3.x folder can then be deleted.
+
+### FAQ
+
+**The browser says "Managed by your organization".** That comes from the policy that switches the
+browser's built-in "secure DNS" off; without it the browser would bypass the system DNS. The note
+disappears after AI-DNS is turned off. The policy is optional: "Advanced" → "What AI-DNS may change".
+
+**Gemini "works" but says it is unavailable after signing in.** The Gemini web app checks the
+region again after sign-in, which cannot be checked from outside. Gemini is therefore marked as
+"probably works" rather than "works".
+
+**A service still does not open after turning on.** Restart the browser completely, including its
+background processes. If that does not help, press "Find again".
+
+**Windows shows a SmartScreen warning.** The files are not code-signed yet. Check them with
+`SHA256SUMS.txt` and `gh attestation verify`.
+
+**How do I remove it completely?** Press "Turn off", then uninstall the program in Windows "Apps"
+or with your package manager. Uninstalling turns AI-DNS off by itself and removes the scheduled
+check.
+
+### Build from source
+
+Requires stable Rust. `cargo build --release -p ai-dns` builds `AI-DNS` and `ai-dns-cli`,
+`cargo test --workspace` runs the tests, and `cargo run -p xtask -- dist` builds the release files
+(on Windows it needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)). On Linux the window needs
+`libxkbcommon-dev` and `libwayland-dev`.
+
+### Privacy and security
+
+The program sends nothing to the author: see [PRIVACY.md](PRIVACY.md). Report vulnerabilities as
+described in [SECURITY.md](SECURITY.md); how to help is in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Thanks
+
+The idea of a Linux version first appeared in the [Zortran/ai-dns](https://github.com/Zortran/ai-dns)
+fork, thanks to its author. The Linux version in AI-DNS 4.0 is written from scratch, building on the
+experience of that fork.
+
+### Changelog
+
+All changes by version are in [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright © 2026 Lev Burmistrov (Mahiron-hq).
+
+Contact: Mahiron.HQ@protonmail.com | t.me/mahiron_hq

@@ -4,6 +4,54 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [4.0.0] - Unreleased
+
+AI-DNS is rewritten in Rust and now runs on Windows and Linux. The idea of a Linux version first
+appeared in the [Zortran/ai-dns](https://github.com/Zortran/ai-dns) fork, thanks to its author; the
+Linux version in 4.0 is written from scratch, building on the experience of that fork.
+
+### Added
+
+- A window with one main button, a three-step first-run guide, a status card, progress with a Stop
+  button, and settings in two levels (basic and advanced). The command line `ai-dns-cli` keeps
+  every action for scripts, with `status --json` and a `report` command.
+- Linux: systemd-resolved (routing domains in a drop-in file) or a plain `/etc/resolv.conf`,
+  browser policies for Chrome, Chromium, Edge and Brave, `.deb`, `.rpm` and `.tar.gz` packages.
+- Windows installer and portable archive, for x64 and ARM64, Windows 10 1809 and later.
+- Split mode, the default: only the checked services' domains go to the smart DNS (NRPT on
+  Windows, routing domains on Linux); the rest keeps the current DNS. Full mode is optional.
+- Detection of zapret, GoodbyeDPI, ByeDPI, SpoofDPI, Cloudflare WARP, VPN clients and local DNS
+  proxies, with an automatic switch to split mode and a warning when a zapret host list contains a
+  service domain.
+- Detection of DNS interception on port 53; resolvers are then checked and used over
+  DNS-over-HTTPS only.
+- Microsoft Copilot and Grok (not checked by default), GitHub Copilot and Cursor (preferred).
+- Scheduled checks (Task Scheduler or a systemd timer) that show a small window with Stop and a
+  way to switch them off.
+- The provider list in `catalog/` is signed with Ed25519, and the signature is checked before a
+  downloaded list is used. A stale cache is used for at most 14 days.
+- After a DNS change the open browsers are named, with a request to restart them.
+- Release files are built in CI with a GitHub build attestation and `SHA256SUMS.txt`.
+
+### Changed
+
+- Every change is recorded before it is made and confirmed after, in `ledger.json`. Rollback
+  reverts a setting only while it still holds the value AI-DNS set; an interrupted run is rolled
+  back first by the next one. Changes made by 2.x and 3.x are taken over by
+  the first Enable or Disable.
+- Settings moved to `%ProgramData%\AI-DNS\settings.json` (Windows) and `/etc/ai-dns/settings.json`
+  (Linux) and can be changed by administrators only.
+- Gemini is reported as "probably works": its web app checks the region again after sign-in,
+  which cannot be checked from outside.
+- DNS-over-HTTPS servers that speak only HTTP/2 are understood.
+- New exit codes: 4 another run is in progress, 5 interrupted, 6 cancelled.
+
+### Removed
+
+- The PowerShell version. `src/providers.json` stays for six months so that 3.x copies keep
+  receiving provider updates.
+- The DoH template of Shecan, whose certificate has expired.
+
 ## [3.1.1] - 2026-11-26
 
 ### Fixed
@@ -112,6 +160,7 @@ All notable changes to this project are documented here. The format follows
 Machines enabled by 2.x can be rolled back by 3.0: the backup format is read as before. IPv6 that
 2.x left disabled is reported, and `-EnableIPv6` turns it back on.
 
+[4.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v4.0.0
 [3.1.1]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v3.1.1
 [3.1.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v3.1.0
 [3.0.0]: https://github.com/Mahiron-hq/ai-dns/tree/c771289

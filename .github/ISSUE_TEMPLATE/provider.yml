@@ -1,0 +1,30 @@
+name: Провайдер / Provider
+description: Новый или неработающий smart DNS / A new or dead smart DNS
+labels: [provider]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Что / What
+      options:
+        - Новый провайдер / New provider
+        - Провайдер не работает / Provider is dead
+        - Адреса изменились / Addresses changed
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Название и сайт / Name and website
+    validations:
+      required: true
+  - type: textarea
+    id: addresses
+    attributes:
+      label: Адреса IPv4 и DoH / IPv4 and DoH addresses
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Что ещё известно / Anything else
