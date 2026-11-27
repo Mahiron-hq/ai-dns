@@ -574,6 +574,10 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // The window can stay white until the first input event unless a few frames are drawn.
+        if ctx.cumulative_pass_nr() < 3 {
+            ctx.request_repaint();
+        }
         self.poll(ctx);
         if let Some(found) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
             self.new_version = found;
