@@ -1,20 +1,16 @@
-# Logs written by the trace and dry-run copies in tests/manual.
+# Recorded manual test sessions and old 3.x test logs; they contain details of the test machine.
+tests/manual/sessions/
 tests/manual/logs/
 
-# Recorded manual test sessions; they contain details of the test machine.
-tests/manual/sessions/
-
-# Personal settings saved by AI-DNS-Settings.bat, and release archives built by tools/Build-Release.ps1.
+# Personal settings of AI-DNS 3.x that may still sit next to an old copy.
 settings.json
 settings.broken-*.json
+
+# Build output and release files.
+/target/
 dist/
 
-# Rust build output.
-/target/
-
-# Pester and editor output.
-testResults.xml
-coverage.xml
+# Editor output.
 .vs/
 .vscode/
 *.tmp
