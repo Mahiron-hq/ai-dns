@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AI-DNS
+Comment=Smart DNS for ChatGPT, Claude, Gemini and other AI services
+Comment[ru]=Smart DNS для ChatGPT, Claude, Gemini и других AI-сервисов
+Exec=ai-dns-gui
+Icon=io.github.mahiron_hq.ai_dns
+Terminal=false
+Categories=Network;Utility;
+Keywords=DNS;ChatGPT;Claude;Gemini;

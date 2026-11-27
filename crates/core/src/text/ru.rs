@@ -677,4 +677,6 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Gui.Card.Legacy", "Включён AI-DNS 3.x"),
     ("Gui.Button.DisableLegacy", "Выключить AI-DNS 3.x"),
+    ("Gui.Update.Available", "Вышла версия {0}"),
+    ("Gui.Settings.CheckUpdates", "Сообщать о новых версиях"),
 ];

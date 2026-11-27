@@ -1,32 +1,50 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Records a manual test session of AI-DNS: every action, the network state before and after it,
-    the differences, the AI-DNS trace logs and the tester's notes.
+    Records a manual test session of AI-DNS 4: every action, the system state before and after it,
+    the differences, the AI-DNS logs and the tester's notes.
 
 .DESCRIPTION
-    Runs from a normal console. Each action starts AI-DNS.ps1 with -Trace; actions that change the
-    system ask for administrator rights through the usual UAC prompt. Everything is written to
-    tests\manual\sessions\<time>\, see TESTING.md.
+    Runs from an administrator PowerShell window, because ai-dns-cli changes the system only when
+    started elevated. Everything is written to tests\manual\sessions\<time>\, see TESTING.md.
+
+.PARAMETER Cli
+    Path to ai-dns-cli.exe. By default the release build of this repository, then the debug build,
+    then the installed copy.
 
 .EXAMPLE
     .\tests\manual\Start-TestSession.ps1
 #>
 [CmdletBinding()]
-param()
+param([string] $Cli)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { Write-Verbose 'Console encoding is fixed by the host.' }
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$launcher = Join-Path $repo 'AI-DNS.ps1'
+if (-not $Cli) {
+    $Cli = @(
+        (Join-Path $repo 'target\release\ai-dns-cli.exe'),
+        (Join-Path $repo 'target\debug\ai-dns-cli.exe'),
+        (Join-Path $env:ProgramFiles 'AI-DNS\ai-dns-cli.exe')
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $Cli -or -not (Test-Path -LiteralPath $Cli)) { throw 'ai-dns-cli.exe not found; build it or pass -Cli.' }
+$window = Join-Path (Split-Path -Parent $Cli) 'AI-DNS.exe'
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Start this script from an administrator PowerShell window.'
+}
+$dataRoot = Join-Path $env:ProgramData 'AI-DNS'
+$legacyRoot = Join-Path $env:ProgramData 'AIDNS'
 $session = Join-Path $PSScriptRoot ('sessions\{0:yyyyMMdd_HHmmss}' -f (Get-Date))
 $null = New-Item -ItemType Directory -Path $session -Force
 $journal = Join-Path $session 'journal.txt'
 $null = Start-Transcript -LiteralPath (Join-Path $session 'transcript.txt')
 $policyValues = @(
     @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'DnsOverHttpsMode'), @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'BuiltInDnsClientEnabled'),
+    @('HKLM:\SOFTWARE\Policies\Chromium', 'DnsOverHttpsMode'), @('HKLM:\SOFTWARE\Policies\Chromium', 'BuiltInDnsClientEnabled'),
     @('HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'DnsOverHttpsMode'), @('HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'BuiltInDnsClientEnabled'),
     @('HKLM:\SOFTWARE\Policies\BraveSoftware\Brave', 'DnsOverHttpsMode'), @('HKLM:\SOFTWARE\Policies\BraveSoftware\Brave', 'BuiltInDnsClientEnabled'),
     @('HKLM:\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS', 'Enabled'), @('HKLM:\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS', 'Locked')
@@ -46,7 +64,6 @@ function Get-SafeValue {
 
 function Get-NetworkSnapshot {
     $hostsPath = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
-    $dataRoot = Join-Path $env:ProgramData 'AIDNS'
     [ordered]@{
         Time      = (Get-Date).ToString('o')
         Adapters  = Get-SafeValue {
@@ -95,9 +112,13 @@ function Get-NetworkSnapshot {
             if (-not (Test-Path -LiteralPath $dataRoot)) { return 'absent' }
             @(Get-ChildItem -LiteralPath $dataRoot -Recurse -Force | ForEach-Object { '{0} {1}' -f $_.FullName.Substring($dataRoot.Length), $_.Length })
         }
-        Backup    = Get-SafeValue { $path = Join-Path $dataRoot 'backup.json'; if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { 'absent' } }
-        State     = Get-SafeValue { $path = Join-Path $dataRoot 'state.json'; if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { 'absent' } }
-        Settings  = Get-SafeValue { $path = Join-Path $repo 'settings.json'; if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { 'absent' } }
+        Ledger    = Get-SafeValue { $path = Join-Path $dataRoot 'ledger.json'; if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { 'absent' } }
+        Settings  = Get-SafeValue { $path = Join-Path $dataRoot 'settings.json'; if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { 'absent' } }
+        Legacy    = Get-SafeValue {
+            if (-not (Test-Path -LiteralPath $legacyRoot)) { return 'absent' }
+            @(Get-ChildItem -LiteralPath $legacyRoot -Force | ForEach-Object { $_.Name })
+        }
+        Task      = Get-SafeValue { $out = & schtasks.exe /Query /TN 'AI-DNS\Check' /FO LIST 2>$null; if ($LASTEXITCODE -eq 0) { @($out | Where-Object { $_ -match 'Status|Next Run|Состояние|Время следующего' }) } else { 'absent' } }
         Processes = Get-SafeValue { @(Get-Process | Where-Object { $_.ProcessName -match $toolPattern } | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) }
         Services  = Get-SafeValue {
             @(Get-Service | Where-Object { $_.Name -match 'zapret|winws|goodbye|windivert|warp|adguard|dnscrypt' } | ForEach-Object { '{0} {1}' -f $_.Name, $_.Status })
@@ -138,17 +159,18 @@ function Read-TesterNote {
 }
 
 $actions = [ordered]@{
-    '1' = @{ Label = 'Enable';                         Arguments = @('-Action', 'Enable') }
-    '2' = @{ Label = 'Status';                         Arguments = @('-Action', 'Status') }
-    '3' = @{ Label = 'Disable';                        Arguments = @('-Action', 'Disable') }
-    '4' = @{ Label = 'Update';                         Arguments = @('-Action', 'Update') }
-    '5' = @{ Label = 'Enable -TestOnly';               Arguments = @('-Action', 'Enable', '-TestOnly') }
-    '6' = @{ Label = 'Enable -DryRun';                 Arguments = @('-Action', 'Enable', '-DryRun') }
-    '7' = @{ Label = 'Disable -DryRun';                Arguments = @('-Action', 'Disable', '-DryRun') }
-    '8' = @{ Label = 'Settings';                       Arguments = @('-Action', 'Settings') }
+    '1' = @{ Label = 'enable';             Arguments = @('enable') }
+    '2' = @{ Label = 'status';             Arguments = @('status') }
+    '3' = @{ Label = 'disable';            Arguments = @('disable') }
+    '4' = @{ Label = 'update';             Arguments = @('update') }
+    '5' = @{ Label = 'enable --test-only'; Arguments = @('enable', '--test-only') }
+    '6' = @{ Label = 'enable --dry-run';   Arguments = @('enable', '--dry-run') }
+    '7' = @{ Label = 'disable --dry-run';  Arguments = @('disable', '--dry-run') }
+    '8' = @{ Label = 'disable --full';     Arguments = @('disable', '--full') }
+    '9' = @{ Label = 'window';             Arguments = @() }
 }
 
-Write-JournalLine "Session started. Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), repository $repo"
+Write-JournalLine "Session started. Windows $([Environment]::OSVersion.Version), $(& $Cli --version), $Cli"
 $commit = & git -C $repo log -1 --format='%h %s'
 $dirty = @(& git -C $repo status --porcelain).Count -gt 0
 Write-JournalLine "Git: $commit$(if ($dirty) { ' (uncommitted changes)' })"
@@ -180,11 +202,17 @@ while ($true) {
     Save-Snapshot $before (Join-Path $folder 'before.json')
     Write-JournalLine "Step $step started: $($action.Label)"
 
-    $arguments = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcher) + $action.Arguments
-    if ($action.Label -ne 'Settings') { $arguments += @('-Trace', '-LogDirectory', (Join-Path $folder 'logs')) }
+    $logsBefore = @(Get-ChildItem -LiteralPath (Join-Path $dataRoot 'logs') -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    & (Join-Path $PSHOME 'powershell.exe') @arguments
-    $code = $LASTEXITCODE
+    if ($action.Label -eq 'window') {
+        $code = (Start-Process -FilePath $window -Wait -PassThru).ExitCode
+    } else {
+        & $Cli --language ru @($action.Arguments)
+        $code = $LASTEXITCODE
+    }
+    Get-ChildItem -LiteralPath (Join-Path $dataRoot 'logs') -Filter *.log -ErrorAction SilentlyContinue |
+        Where-Object { $logsBefore -notcontains $_.FullName } |
+        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $folder 'logs') }
     Write-JournalLine ('Step {0} finished: exit code {1} after {2:N1} s' -f $step, $code, $clock.Elapsed.TotalSeconds)
 
     $after = Get-NetworkSnapshot

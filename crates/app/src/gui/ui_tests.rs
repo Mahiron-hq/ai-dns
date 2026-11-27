@@ -192,6 +192,16 @@ fn a_run_shows_progress_questions_and_the_result() {
 }
 
 #[test]
+fn a_newer_release_is_linked() {
+    let (mut h, _, _) = app(false);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    h.state_mut().watch_update(receiver);
+    sender.send(Some("9.9.9".into())).unwrap();
+    settle(&mut h);
+    assert!(has(&h, "9.9.9"));
+}
+
+#[test]
 fn the_card_tells_legacy_broken_and_working_apart() {
     let (mut h, jobs, _) = app(false);
     click(&mut h, "Gui.Button.Check");

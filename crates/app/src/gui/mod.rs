@@ -105,6 +105,8 @@ pub struct App {
     store: std::rc::Rc<dyn Store>,
     starter: Starter,
     show_details: bool,
+    new_version: Option<String>,
+    update_check: Option<std::sync::mpsc::Receiver<Option<String>>>,
 }
 
 impl App {
@@ -143,7 +145,14 @@ impl App {
             store,
             starter,
             show_details: false,
+            new_version: None,
+            update_check: None,
         }
+    }
+
+    /// Shows a link to the release page once `check` reports a newer version.
+    pub fn watch_update(&mut self, check: std::sync::mpsc::Receiver<Option<String>>) {
+        self.update_check = Some(check);
     }
 
     fn t(&self, key: &str) -> String {
@@ -566,12 +575,26 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
+        if let Some(found) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.new_version = found;
+            self.update_check = None;
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(20))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("AI-DNS").size(24.0).strong());
                     ui.label(RichText::new(crate::config::VERSION).color(GREY));
+                    if let Some(version) = &self.new_version {
+                        ui.hyperlink_to(
+                            text::format(
+                                self.lang,
+                                "Gui.Update.Available",
+                                std::slice::from_ref(version),
+                            ),
+                            crate::config::RELEASES,
+                        );
+                    }
                 });
                 ui.add_space(6.0);
                 match self.screen {
@@ -607,6 +630,7 @@ pub fn run_window() -> i32 {
     let platform = aidns_system::current();
     let state = runner::settings(platform.as_ref());
     let lang = crate::lang::resolve(None, state.settings.language);
+    let check_updates = state.settings.check_updates;
     let first_run = platform
         .read_file(&platform.settings_path())
         .ok()
@@ -627,6 +651,18 @@ pub fn run_window() -> i32 {
         Box::new(move |cc| {
             apply_style(&cc.egui_ctx);
             let mut app = App::new(lang, first_run);
+            if check_updates {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let repaint = cc.egui_ctx.clone();
+                std::thread::spawn(move || {
+                    let found = aidns_probe::LiveNetwork::system().ok().and_then(|network| {
+                        crate::update::newer_release(&network, crate::config::VERSION)
+                    });
+                    let _ = sender.send(found);
+                    repaint.request_repaint();
+                });
+                app.watch_update(receiver);
+            }
             if !first_run {
                 app.start(&cc.egui_ctx, Action::Status, Options::default());
             }

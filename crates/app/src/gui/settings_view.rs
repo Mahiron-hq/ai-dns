@@ -208,6 +208,9 @@ impl SettingsView {
             ui.selectable_value(&mut s.language, Language::En, "English");
         });
         changed |= before != s.language;
+        changed |= ui
+            .checkbox(&mut s.check_updates, t("Gui.Settings.CheckUpdates"))
+            .changed();
         ui.add_space(12.0);
         ui.heading(t("Gui.Settings.AutoCheck"));
         ui.label(

@@ -1,0 +1,109 @@
+name: Release build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+      - name: Build
+        run: cargo run --locked -p xtask -- dist ${{ matrix.arch }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/ai-dns-*-windows-${{ matrix.arch }}.zip
+            dist/ai-dns-*-windows-${{ matrix.arch }}-setup.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-${{ matrix.arch }}
+          path: |
+            dist/ai-dns-*-windows-${{ matrix.arch }}.zip
+            dist/ai-dns-*-windows-${{ matrix.arch }}-setup.exe
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            deb: amd64
+            rpm: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            deb: arm64
+            rpm: aarch64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+      - name: Toolchain and packagers
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add ${{ matrix.target }}
+          cargo install cargo-deb cargo-generate-rpm --locked
+      - name: Build
+        run: |
+          cargo run --locked -p xtask -- dist ${{ matrix.arch }}
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "ai-dns") | .version')
+          cargo deb --locked -p ai-dns --target ${{ matrix.target }} --no-build -o "dist/ai-dns-${version}-linux-${{ matrix.arch }}.deb"
+          cargo generate-rpm -p crates/app --target ${{ matrix.target }} -o "dist/ai-dns-${version}-linux-${{ matrix.arch }}.rpm"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/ai-dns-*-linux-${{ matrix.arch }}.tar.gz
+            dist/ai-dns-*-linux-${{ matrix.arch }}.deb
+            dist/ai-dns-*-linux-${{ matrix.arch }}.rpm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/ai-dns-*-linux-${{ matrix.arch }}.tar.gz
+            dist/ai-dns-*-linux-${{ matrix.arch }}.deb
+            dist/ai-dns-*-linux-${{ matrix.arch }}.rpm
+
+  checksums:
+    name: Checksums
+    runs-on: ubuntu-24.04
+    needs: [windows, linux]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS.txt
+        working-directory: dist
+        run: sha256sum ai-dns-* | sort -k2 > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: dist/*

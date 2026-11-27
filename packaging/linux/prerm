@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ] || [ "$1" = "0" ]; then
+    ai-dns disable --non-interactive || true
+    systemctl disable --now ai-dns-check.timer 2>/dev/null || true
+    rm -f /etc/systemd/system/ai-dns-check.timer /etc/systemd/system/ai-dns-check.service
+fi

@@ -8,49 +8,66 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  lint:
-    name: Static analysis
-    runs-on: windows-latest
+  windows:
+    name: Windows
+    runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v5
-
-      - name: PSScriptAnalyzer
-        shell: powershell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      - name: Toolchain
         run: |
-          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-          $findings = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
-          $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap
-          if ($findings) { exit 1 }
-
-      - name: Compile the probe engine (C# 5, .NET Framework)
-        shell: powershell
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy,llvm-tools-preview
+          rustup target add aarch64-pc-windows-msvc
+      - name: Tools
         run: |
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -target:library -warnaserror+ `
-            "-out:$env:RUNNER_TEMP\probe.dll" src\Probe.cs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Validate the provider catalog
-        shell: pwsh
+          if (-not (Get-Command cargo-llvm-cov -ErrorAction SilentlyContinue)) { cargo install cargo-llvm-cov --locked }
+          if (-not (Get-Command cargo-deny -ErrorAction SilentlyContinue)) { cargo install cargo-deny --locked }
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Dependencies
+        run: cargo deny check
+      - name: Tests and coverage
         run: |
-          $json = Get-Content src/providers.json -Raw
-          $schema = Get-Content src/providers.schema.json -Raw
-          if (-not (Test-Json -Json $json -Schema $schema)) { exit 1 }
+          cargo llvm-cov --workspace --locked --summary-only --fail-under-lines 90
+          cargo llvm-cov report -p aidns-core --summary-only --fail-under-lines 99
+      - name: Release build ARM64
+        run: cargo build --release --locked -p ai-dns --target aarch64-pc-windows-msvc
 
-  test:
-    name: Pester (Windows PowerShell 5.1)
-    runs-on: windows-latest
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Run tests
-        shell: powershell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Rehearsal against systemd-resolved
         run: |
-          Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
-          Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
-          $config = New-PesterConfiguration
-          $config.Run.Path = 'tests'
-          $config.Run.Exit = $true
-          $config.Output.Verbosity = 'Detailed'
-          $config.TestResult.Enabled = $true
-          Invoke-Pester -Configuration $config
+          cargo build --release --locked -p ai-dns
+          sudo ./target/release/ai-dns-cli --language en --non-interactive status
+          sudo ./target/release/ai-dns-cli --language en --non-interactive enable --dry-run || test $? -le 3
+          sudo test ! -e /etc/systemd/resolved.conf.d/ai-dns.conf
