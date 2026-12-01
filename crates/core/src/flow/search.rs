@@ -476,26 +476,33 @@ pub fn search(
         let t = template(c);
         for _ in 0..LATENCY_SAMPLES {
             queries.push(query(c.address, PROBE_DOMAIN, t.as_deref()));
-            owners.push((index, None));
-        }
-        for svc in &probed_services {
-            queries.push(query(c.address, &svc.domain, t.as_deref()));
-            owners.push((index, Some(svc.id.clone())));
+            owners.push(index);
         }
     }
     let results = deps.network.dns(&queries);
     let mut rtts: Vec<Vec<f64>> = vec![Vec::new(); candidates.len()];
-    for ((index, service), result) in owners.into_iter().zip(results) {
-        let c = &mut candidates[index];
-        c.alive |= result.answered;
+    for (index, result) in owners.into_iter().zip(results) {
+        candidates[index].alive |= result.answered;
         if result.ok()
             && let Some(rtt) = result.rtt_ms
         {
             rtts[index].push(rtt);
         }
-        if let Some(id) = service {
-            c.dns.insert(id, result);
+    }
+    check_cancel(deps)?;
+    // Silent servers are not asked about the sites: each of those questions would time out too.
+    let mut queries = Vec::new();
+    let mut owners = Vec::new();
+    for (index, c) in candidates.iter().enumerate().filter(|(_, c)| c.alive) {
+        let t = template(c);
+        for svc in &probed_services {
+            queries.push(query(c.address, &svc.domain, t.as_deref()));
+            owners.push((index, svc.id.clone()));
         }
+    }
+    let results = deps.network.dns(&queries);
+    for ((index, id), result) in owners.into_iter().zip(results) {
+        candidates[index].dns.insert(id, result);
     }
     for (c, mut samples) in candidates.iter_mut().zip(rtts) {
         c.dns_ms = median(&mut samples);
@@ -825,6 +832,21 @@ pub(crate) mod tests {
         );
         assert!(platform.state.borrow().files.is_empty());
         assert!(!found.settings_changed);
+    }
+
+    #[test]
+    fn silent_servers_are_not_asked_about_the_sites() {
+        let (platform, net) = world();
+        let silent = "9.9.8.8";
+        let mut settings = Settings::default();
+        settings.custom_resolvers.push(silent.parse().unwrap());
+        let (found, _) = run_with(&platform, &net, &settings, &mut Unattended::default());
+        found.unwrap();
+        let requests = net.requests.borrow();
+        let about = |name: &str| format!("dns {silent} {name}");
+        assert!(requests.contains(&about(PROBE_DOMAIN)), "{requests:?}");
+        assert!(!requests.contains(&about("chatgpt.com")));
+        assert!(requests.contains(&"dns 8.8.1.1 chatgpt.com".to_string()));
     }
 
     #[test]
