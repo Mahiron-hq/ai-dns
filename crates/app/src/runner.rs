@@ -50,6 +50,10 @@ pub struct Run {
 
 pub const LOCK_NAME: &str = "AI-DNS-4";
 
+/// The run lock is machine-wide, so the tests that run actions take turns.
+#[cfg(test)]
+pub(crate) static TEST_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Reports problems with settings.json before the action starts.
 pub fn report_settings(state: &SettingsState, reporter: &mut dyn Reporter, settings_path: &str) {
     if let Some(damage) = &state.damage {
@@ -225,9 +229,6 @@ mod tests {
         }
     }
 
-    /// The run lock is machine-wide, so the tests that run actions take turns.
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn ctx(platform: &FakePlatform) -> Context<'_> {
         Context {
             platform,
@@ -239,7 +240,7 @@ mod tests {
 
     #[test]
     fn disable_removes_the_scheduled_check_and_reading_leaves_it() {
-        let _turn = TURN
+        let _turn = TEST_TURN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         thread_local!(static ASKED: std::cell::RefCell<Vec<Option<u32>>> = Default::default());
@@ -280,7 +281,7 @@ mod tests {
 
     #[test]
     fn runs_actions_with_a_log_only_when_writing() {
-        let _turn = TURN
+        let _turn = TEST_TURN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();

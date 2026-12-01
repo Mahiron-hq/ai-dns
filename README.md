@@ -88,11 +88,23 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 
 Окну нужны права администратора, их запрос появляется один раз при запуске.
 
-**Настройки** разделены на два уровня. В «Основных»: режим каждого сервиса («нужен
-обязательно», «по возможности», «не нужен»), язык, автоматическая проверка (работает, только
-пока AI-DNS включён) и архив для поддержки. «Дополнительно»:
+**Значок возле часов (Windows).** Он появляется при открытии программы и остаётся, когда окно
+закрыто. Цвет точки показывает состояние: зелёная – включён, серая – выключен, красная – что-то
+не так, жёлтая – идёт работа. Щелчок открывает окно, а в меню по правой кнопке можно включить или
+выключить, проверить сайты, остановить начатое, отключить автопроверку и выйти. Выход убирает
+только значок: настройки DNS остаются. Переключатель **«Запускать вместе с Windows»** на главном
+экране возвращает значок при каждом входе в систему без запроса прав. Для автозапуска ставьте
+программу установщиком: из обычной папки он небезопасен, и программа об этом предупредит.
+
+**Настройки** – одна страница: режим каждого сервиса («нужен обязательно», «по возможности»,
+«не нужен»), запуск и проверка, язык и архив для поддержки. Внизу свёрнут раздел
+«Дополнительно»:
 режим применения, что менять в системе, записи `hosts`, свои домены и серверы, исключённые
 адреса, закреплённый провайдер, папка логов и перенос настроек из 3.x.
+
+**Автопроверка** выключена, пока вы её не включите, и идёт, только пока AI-DNS включён. В Windows
+проверки делает значок возле часов: после запуска, при смене сети и каждые несколько часов. Окна
+не всплывают, о поломке сообщает уведомление. В Linux работает таймер systemd.
 
 **Режимы сервисов.** Сервер выбирается, только если он открывает каждый сервис из группы
 **«нужен обязательно»** (сам или через отдельный маршрут). Сервисы **«по возможности»**
@@ -180,7 +192,7 @@ Gemini помечается как «скорее всего работает»,
 их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
 
 **Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
-Windows или пакетный менеджер. Удаление само выполняет выключение и убирает проверку по расписанию.
+Windows или пакетный менеджер. Удаление само выполняет выключение и убирает значок, автозапуск и таймер проверки.
 
 ### Сборка из исходников
 
@@ -231,7 +243,7 @@ programs changed.
   its own and warns about conflicts.
 - DNS interception by the provider is detected, and servers are then checked and used over
   DNS-over-HTTPS.
-- Scheduled checks, with a window that can stop them or switch them off at once.
+- An icon next to the clock (Windows) with quick control and quiet automatic checks.
 - A window and a command line, in English and Russian.
 
 ### Install
@@ -259,10 +271,22 @@ itself, and reloading an open page is enough. If it cannot close them, it asks f
 
 The window needs administrator rights and asks for them once, at start.
 
-**Settings** come in two levels. "Basic": the mode of each service (required, preferred, not
-checked), language, scheduled checks (they run only while AI-DNS is on) and the support archive. "Advanced": apply mode, what to
+**The icon next to the clock (Windows).** It appears when the program is opened and stays after
+the window is closed. The colour of its dot shows the state: green is on, grey is off, red means
+something is wrong, yellow means work in progress. A click opens the window; the right-click menu
+turns AI-DNS on or off, checks the sites, stops a running action, switches automatic checks off
+and quits. Quitting removes only the icon: the DNS settings stay. The **"Start with Windows"**
+switch on the main screen brings the icon back at every sign-in without a rights prompt. Use the
+installer for autostart: from an ordinary folder it is not safe, and the program warns about it.
+
+**Settings** are one page: the mode of each service (required, preferred, not checked), start and
+checks, language and the support archive. The "Advanced" section at the bottom is folded: apply mode, what to
 change in the system, `hosts` entries, your own domains and servers, excluded addresses, a pinned
 provider, the log folder and import of 3.x settings.
+
+**Automatic checks** are off until you switch them on, and run only while AI-DNS is on. On Windows
+the icon runs them: after it starts, when the network changes and every few hours. No window pops
+up; a notification reports a failure. On Linux a systemd timer runs them.
 
 **Service modes.** A server is chosen only if it opens every **required** service (by itself or
 through a separate route). **Preferred** services count when ranking. By default ChatGPT and
@@ -349,8 +373,8 @@ the browser completely, including its background processes, and then press "Find
 `SHA256SUMS.txt` and `gh attestation verify`.
 
 **How do I remove it completely?** Press "Turn off", then uninstall the program in Windows "Apps"
-or with your package manager. Uninstalling turns AI-DNS off by itself and removes the scheduled
-check.
+or with your package manager. Uninstalling turns AI-DNS off by itself and removes the icon,
+autostart and the check timer.
 
 ### Build from source
 

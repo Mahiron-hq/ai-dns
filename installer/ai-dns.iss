@@ -72,4 +72,24 @@ Filename: "{app}\AI-DNS.exe"; Description: "{cm:LaunchProgram,AI-DNS}"; Flags: p
 
 [UninstallRun]
 Filename: "{app}\ai-dns-cli.exe"; Parameters: "disable --non-interactive"; Flags: runhidden waituntilterminated; RunOnceId: "Disable"
-Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""AI-DNS\Check"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "Task"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""AI-DNS\Autostart"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "Task"
+
+[Code]
+procedure StopRunningCopies;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AI-DNS.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRunningCopies;
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usAppMutexCheck then
+    StopRunningCopies;
+end;

@@ -1,5 +1,6 @@
 //! The AI-DNS application: the window, the command line and what they share.
 
+pub mod autostart;
 pub mod config;
 pub mod console;
 pub mod elevate;
@@ -11,4 +12,5 @@ pub mod report;
 pub mod runner;
 pub mod schedule;
 pub mod timeline;
+pub mod tray;
 pub mod update;

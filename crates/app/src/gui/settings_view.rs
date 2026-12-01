@@ -12,7 +12,9 @@ use aidns_core::settings::{
 use aidns_core::text::{self, Lang};
 use eframe::egui::{self, RichText};
 
-use super::{GREEN, GREY, RED};
+use super::switch::switch;
+use super::{AMBER, GREEN, GREY, RED};
+use crate::autostart::Autostart;
 
 /// Where the window keeps its settings and writes reports.
 pub trait Store {
@@ -20,6 +22,11 @@ pub trait Store {
     /// Saves the settings and registers or removes the scheduled check to match them.
     fn save(&self, state: &mut SettingsState) -> Result<(), String>;
     fn report(&self) -> std::io::Result<std::path::PathBuf>;
+    /// None where the program cannot start by itself.
+    fn autostart(&self) -> Option<Autostart>;
+    fn set_autostart(&self, on: bool) -> Result<(), String>;
+    /// Differs after AI-DNS was applied or restored.
+    fn stamp(&self) -> String;
 }
 
 pub struct SystemStore;
@@ -48,6 +55,24 @@ impl Store for SystemStore {
         std::fs::write(&path, bytes)?;
         Ok(path)
     }
+
+    fn autostart(&self) -> Option<Autostart> {
+        crate::autostart::current()
+    }
+
+    fn set_autostart(&self, on: bool) -> Result<(), String> {
+        let language = self.load().settings.language;
+        crate::autostart::set(on, crate::lang::resolve(None, language))
+    }
+
+    fn stamp(&self) -> String {
+        aidns_core::flow::load_ledger(aidns_system::current().as_ref())
+            .map(|l| {
+                let applied = l.applied.map(|a| a.time).unwrap_or_default();
+                format!("{applied}|{}", l.records.len())
+            })
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,16 +82,11 @@ enum Note {
     Bad(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Basic,
-    Advanced,
-}
-
 pub struct SettingsView {
     pub state: SettingsState,
     store: std::rc::Rc<dyn Store>,
-    tab: Tab,
+    show_advanced: bool,
+    autostart: Option<Autostart>,
     message: Option<Note>,
     new_domain: String,
     pending_domain: Option<NormalizedDomain>,
@@ -77,6 +97,15 @@ pub struct SettingsView {
 
 const MODE_WIDTH: f32 = 170.0;
 
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(14.0);
+    ui.heading(title);
+}
+
+fn small(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    ui.label(RichText::new(text).small().color(color));
+}
+
 fn mode_label(lang: Lang, mode: Mode) -> String {
     text::get(lang, &format!("Gui.Mode.{}", mode.name()))
 }
@@ -85,8 +114,9 @@ impl SettingsView {
     pub fn load(store: std::rc::Rc<dyn Store>) -> Self {
         SettingsView {
             state: store.load(),
+            autostart: store.autostart(),
             store,
-            tab: Tab::Basic,
+            show_advanced: false,
             message: None,
             new_domain: String::new(),
             pending_domain: None,
@@ -147,8 +177,7 @@ impl SettingsView {
             if ui.button(t("Gui.Settings.Back")).clicked() {
                 back = true;
             }
-            ui.selectable_value(&mut self.tab, Tab::Basic, t("Gui.Settings.Basic"));
-            ui.selectable_value(&mut self.tab, Tab::Advanced, t("Gui.Settings.Advanced"));
+            ui.heading(t("Gui.Button.Settings"));
         });
         if let Some(damage) = &self.state.damage {
             ui.label(
@@ -178,10 +207,21 @@ impl SettingsView {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                changed |= match self.tab {
-                    Tab::Basic => self.basic(ui, lang),
-                    Tab::Advanced => self.advanced(ui, lang),
-                };
+                changed |= self.basic(ui, lang);
+                ui.add_space(16.0);
+                ui.separator();
+                let header = egui::CollapsingHeader::new(
+                    RichText::new(t("Gui.Settings.Advanced")).heading(),
+                )
+                .id_salt("advanced")
+                .open(Some(self.show_advanced))
+                .show(ui, |ui| {
+                    ui.add_space(8.0);
+                    changed |= self.advanced(ui, lang);
+                });
+                if header.header_response.clicked() {
+                    self.show_advanced = !self.show_advanced;
+                }
             });
         if changed {
             self.save();
@@ -202,28 +242,34 @@ impl SettingsView {
         );
         let _ = s;
         changed |= self.service_modes(ui, lang, false);
+
+        section(ui, &t("Gui.Settings.Run"));
+        if let Some(autostart) = self.autostart {
+            let mut on = autostart.on;
+            if switch(ui, &mut on, &t("Gui.Autostart")).changed() {
+                if let Err(e) = self.store.set_autostart(on) {
+                    let failed = text::format(lang, "Gui.Autostart.Failed", &[e]);
+                    self.message = Some(Note::Bad(failed));
+                }
+                self.autostart = self.store.autostart();
+            }
+            if autostart.unprotected && autostart.on {
+                small(ui, &t("Gui.Autostart.Unprotected"), AMBER);
+            }
+        }
+        let hint = if self.autostart.is_some() {
+            "Gui.Settings.AutoCheckHint"
+        } else {
+            "Gui.Settings.AutoCheckHintTimer"
+        };
         let s = &mut self.state.settings;
-        ui.add_space(12.0);
-        ui.heading(t("Gui.Settings.Language"));
-        let before = s.language;
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut s.language, Language::Auto, t("Gui.Language.Auto"));
-            ui.selectable_value(&mut s.language, Language::Ru, "Русский");
-            ui.selectable_value(&mut s.language, Language::En, "English");
-        });
-        changed |= before != s.language;
-        changed |= ui
-            .checkbox(&mut s.check_updates, t("Gui.Settings.CheckUpdates"))
-            .changed();
-        ui.add_space(12.0);
-        ui.heading(t("Gui.Settings.AutoCheck"));
-        ui.label(
-            RichText::new(t("Gui.Settings.AutoCheckHint"))
-                .small()
-                .color(GREY),
-        );
         let auto_before = s.auto_check.clone();
-        ui.checkbox(&mut s.auto_check.enabled, t("Gui.Settings.AutoCheckOn"));
+        switch(
+            ui,
+            &mut s.auto_check.enabled,
+            &t("Gui.Settings.AutoCheckOn"),
+        );
+        small(ui, &t(hint), GREY);
         ui.add_enabled_ui(s.auto_check.enabled, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(t("Gui.Settings.Every"));
@@ -235,11 +281,21 @@ impl SettingsView {
                     );
                 }
             });
-            ui.checkbox(&mut s.auto_check.repair, t("Gui.Settings.Repair"));
+            switch(ui, &mut s.auto_check.repair, &t("Gui.Settings.Repair"));
         });
         changed |= auto_before != s.auto_check;
-        ui.add_space(12.0);
-        ui.heading(t("Gui.Settings.Help"));
+        changed |= switch(ui, &mut s.check_updates, &t("Gui.Settings.CheckUpdates")).changed();
+
+        section(ui, &t("Gui.Settings.Language"));
+        let before = s.language;
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut s.language, Language::Auto, t("Gui.Language.Auto"));
+            ui.selectable_value(&mut s.language, Language::Ru, "Русский");
+            ui.selectable_value(&mut s.language, Language::En, "English");
+        });
+        changed |= before != s.language;
+
+        section(ui, &t("Gui.Settings.Help"));
         if ui.button(t("Gui.Settings.Report")).clicked() {
             self.message = Some(match self.store.report() {
                 Ok(path) => Note::Good(text::format(
@@ -271,10 +327,14 @@ impl SettingsView {
         ui.radio_value(&mut s.mode, ApplyMode::Full, t("Gui.Settings.ModeFull"));
         ui.add_space(8.0);
         ui.heading(t("Gui.Settings.System"));
-        ui.checkbox(&mut s.system.browser_policies, t("Gui.Settings.Browsers"));
-        ui.checkbox(&mut s.system.ipv6, t("Gui.Settings.Ipv6"));
-        ui.checkbox(&mut s.system.nrpt, t("Gui.Settings.Nrpt"));
-        ui.checkbox(&mut s.system.doh, t("Gui.Settings.Doh"));
+        switch(
+            ui,
+            &mut s.system.browser_policies,
+            &t("Gui.Settings.Browsers"),
+        );
+        switch(ui, &mut s.system.ipv6, &t("Gui.Settings.Ipv6"));
+        switch(ui, &mut s.system.nrpt, &t("Gui.Settings.Nrpt"));
+        switch(ui, &mut s.system.doh, &t("Gui.Settings.Doh"));
         ui.label(t("Gui.Settings.Hosts"));
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut s.hosts, HostsPolicy::Ask, t("Gui.Settings.HostsAsk"));
@@ -285,9 +345,9 @@ impl SettingsView {
             );
             ui.selectable_value(&mut s.hosts, HostsPolicy::Keep, t("Gui.Settings.HostsKeep"));
         });
-        ui.checkbox(&mut s.confirm_changes, t("Gui.Settings.Confirm"));
-        ui.checkbox(&mut s.trace, t("Gui.Settings.Trace"));
-        ui.checkbox(&mut s.use_dns_switch, t("Gui.Settings.DnsSwitch"));
+        switch(ui, &mut s.confirm_changes, &t("Gui.Settings.Confirm"));
+        switch(ui, &mut s.trace, &t("Gui.Settings.Trace"));
+        switch(ui, &mut s.use_dns_switch, &t("Gui.Settings.DnsSwitch"));
         changed |= before
             != (
                 s.mode,
@@ -350,7 +410,7 @@ impl SettingsView {
                 });
             }
             None => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.text_edit_singleline(&mut self.new_domain);
                     if ui.button(t("Gui.Settings.Add")).clicked() {
                         let table = s.service_table();
@@ -423,7 +483,7 @@ impl SettingsView {
                 .small()
                 .color(GREY),
         );
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.text_edit_singleline(&mut self.import_path);
             if ui.button(t("Gui.Settings.ImportButton")).clicked() {
                 let file = std::path::Path::new(self.import_path.trim()).join("settings.json");
@@ -508,9 +568,9 @@ mod tests {
     use super::*;
     use crate::gui::testing::{MemoryStore, click, en, has, settle};
 
-    fn view(store: Rc<MemoryStore>, tab: Tab) -> Harness<'static, SettingsView> {
+    fn view(store: Rc<MemoryStore>, advanced: bool) -> Harness<'static, SettingsView> {
         let mut view = SettingsView::load(store);
-        view.tab = tab;
+        view.show_advanced = advanced;
         let mut harness = Harness::builder()
             .with_size([620.0, 4000.0])
             .build_ui_state(
@@ -541,7 +601,7 @@ mod tests {
     #[test]
     fn basic_changes_are_saved_at_once() {
         let store = MemoryStore::new();
-        let mut h = view(store.clone(), Tab::Basic);
+        let mut h = view(store.clone(), false);
         click(&mut h, "Gui.Settings.AutoCheckOn");
         assert!(store.state.borrow().settings.auto_check.enabled);
         h.get_by_label("12 h").click();
@@ -577,10 +637,33 @@ mod tests {
     }
 
     #[test]
+    fn the_autostart_switch_shows_what_the_system_says() {
+        let store = MemoryStore::new();
+        store.autostart.set(Some(Autostart {
+            on: false,
+            unprotected: true,
+        }));
+        let mut h = view(store.clone(), false);
+        assert!(has(&h, &en("Gui.Settings.AutoCheckHint")));
+        click(&mut h, "Gui.Autostart");
+        assert!(store.autostart.get().unwrap().on);
+        assert!(has(&h, &en("Gui.Autostart.Unprotected")));
+        store.fail.set(true);
+        click(&mut h, "Gui.Autostart");
+        assert!(store.autostart.get().unwrap().on, "nothing changed");
+        assert!(has(&h, "disk is full"));
+        assert_eq!(store.saves.get(), 0, "not a setting of AI-DNS");
+
+        let h = view(MemoryStore::new(), false);
+        assert!(!has(&h, &en("Gui.Autostart")), "Linux has no icon");
+        assert!(has(&h, &en("Gui.Settings.AutoCheckHintTimer")));
+    }
+
+    #[test]
     fn advanced_options_lists_and_import() {
         let store = MemoryStore::new();
         store.state.borrow_mut().damage = Some("bad json".into());
-        let mut h = view(store.clone(), Tab::Advanced);
+        let mut h = view(store.clone(), true);
         assert!(has(&h, "bad json"));
         for key in [
             "Gui.Settings.ModeFull",
@@ -612,7 +695,7 @@ mod tests {
         click(&mut h, "Gui.Ask.Apply");
         assert_eq!(store.state.borrow().settings.custom_services.len(), 1);
         h.get_all_by_value(&en("Gui.Mode.Required"))
-            .next()
+            .last()
             .unwrap()
             .click();
         settle(&mut h);

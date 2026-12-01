@@ -13,9 +13,8 @@ use egui_kittest::kittest::Queryable;
 
 use super::testing::{Jobs, MemoryStore, click, en, has, settle, starter};
 use super::worker::{Answer, Message, Question};
-use super::{App, BackgroundCheck, Screen};
+use super::{App, Screen};
 use crate::runner::Action;
-use crate::schedule::CheckResult;
 
 fn service(id: &str, mode: Mode, ok: bool, uncertain: bool) -> ServiceStatus {
     ServiceStatus {
@@ -332,6 +331,10 @@ fn every_screen_fits_the_smallest_window_in_both_languages() {
             });
             s.custom_resolvers.push("203.0.113.7".parse().unwrap());
         }
+        store.autostart.set(Some(crate::autostart::Autostart {
+            on: true,
+            unprotected: true,
+        }));
         let (j, s) = (jobs.clone(), store.clone());
         let mut h = Harness::builder()
             .with_size([WIDTH, 3000.0])
@@ -432,66 +435,39 @@ fn the_buttons_follow_the_state_and_are_centred() {
     assert!(has(&h, &en("Gui.Card.Disturbed")));
 }
 
-fn background(
-    result: CheckResult,
-) -> (
-    Harness<'static, BackgroundCheck>,
-    Rc<MemoryStore>,
-    Rc<std::cell::Cell<usize>>,
-) {
-    let store = MemoryStore::new();
-    let reported = Rc::new(std::cell::Cell::new(0));
-    let (s, r) = (store.clone(), reported.clone());
-    let mut harness = Harness::builder()
-        .with_size([420.0, 200.0])
-        .build_eframe(move |_| {
-            BackgroundCheck::new(
-                Lang::En,
-                s,
-                move |stop| {
-                    while result == CheckResult::Broken && !stop.load(Ordering::Relaxed) {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                    result
-                },
-                Box::new(move |_| r.set(r.get() + 1)),
-            )
-        });
-    settle(&mut harness);
-    (harness, store, reported)
-}
+#[test]
+fn start_with_windows_is_one_switch_on_the_main_screen() {
+    let (mut h, jobs, store) = app(false);
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
+    assert!(!has(&h, &en("Gui.Autostart")), "no icon, no switch");
 
-fn wait_for_result(h: &mut Harness<'_, BackgroundCheck>) {
-    for _ in 0..200 {
-        if h.state().done.is_some() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        h.step();
-    }
+    store.autostart.set(Some(crate::autostart::Autostart {
+        on: false,
+        unprotected: true,
+    }));
+    click(&mut h, "Gui.Button.Settings");
+    click(&mut h, "Gui.Settings.Back");
+    assert!(!has(&h, &en("Gui.Autostart.Unprotected")));
+    click(&mut h, "Gui.Autostart");
+    assert!(store.autostart.get().unwrap().on);
+    assert!(has(&h, &en("Gui.Autostart.Unprotected")));
+    store.fail.set(true);
+    click(&mut h, "Gui.Autostart");
+    assert!(has(&h, "disk is full"));
 }
 
 #[test]
-fn the_background_window_reports_and_can_switch_checks_off() {
-    let (mut h, store, reported) = background(CheckResult::StillBroken);
-    wait_for_result(&mut h);
+fn a_change_made_from_the_icon_is_noticed() {
+    let (mut h, jobs, store) = app(false);
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
+    let before = jobs.borrow().len();
+    h.state_mut().look_every = std::time::Duration::ZERO;
     settle(&mut h);
-    assert_eq!(reported.get(), 1);
-    assert!(has(&h, &en("Gui.Background.Done")));
-    store.state.borrow_mut().settings.auto_check.enabled = true;
-    click(&mut h, "Gui.Background.TurnOff");
-    assert!(!store.state.borrow().settings.auto_check.enabled);
-    assert!(has(&h, &en("Gui.Background.TurnedOff")));
-    click(&mut h, "Gui.Background.Close");
-
-    let (mut h, _, reported) = background(CheckResult::AllWork);
-    wait_for_result(&mut h);
-    assert_eq!(reported.get(), 1);
-
-    let (mut h, _, reported) = background(CheckResult::Broken);
-    assert!(has(&h, &en("Gui.Background.Running")));
-    click(&mut h, "Gui.Button.Stop");
-    assert!(h.state().stop.load(Ordering::Relaxed));
-    wait_for_result(&mut h);
-    assert_eq!(reported.get(), 1);
+    assert_eq!(jobs.borrow().len(), before, "nothing changed");
+    *store.stamp.borrow_mut() = "applied".into();
+    settle(&mut h);
+    assert_eq!(jobs.borrow().len(), before + 1);
+    assert_eq!(jobs.borrow().last().unwrap().action, Action::Status);
 }

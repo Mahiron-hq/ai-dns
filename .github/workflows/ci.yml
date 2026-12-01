@@ -46,6 +46,8 @@ jobs:
         run: |
           $env:AIDNS_TEST_ADAPTER = (Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Select-Object -First 1).Name
           cargo test --locked -p aidns-system -- --ignored
+      - name: Real scheduled task and tray check
+        run: cargo test --locked -p ai-dns -- --ignored autostart the_real_host
       - name: Real sites
         run: cargo test --locked -p aidns-probe -- --ignored
       - name: Manual test script

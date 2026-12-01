@@ -1,0 +1,342 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::{Sender, channel};
+
+use super::*;
+
+struct World {
+    snapshot: Snapshot,
+    network: u64,
+    started: Vec<(Work, Arc<AtomicBool>, Option<Sender<Done>>)>,
+    refuse_save: bool,
+}
+
+#[derive(Clone)]
+struct Fake(Rc<RefCell<World>>);
+
+impl Fake {
+    fn new() -> Fake {
+        Fake(Rc::new(RefCell::new(World {
+            snapshot: Snapshot {
+                on: false,
+                leftovers: false,
+                stamp: String::new(),
+                auto_check: false,
+                interval_hours: 1,
+                lang: Lang::En,
+            },
+            network: 1,
+            started: Vec::new(),
+            refuse_save: false,
+        })))
+    }
+
+    fn turn(&self, on: bool, stamp: &str) {
+        let snapshot = &mut self.0.borrow_mut().snapshot;
+        snapshot.on = on;
+        snapshot.stamp = stamp.into();
+    }
+
+    fn finish(&self, done: Done) {
+        let sender = self.0.borrow_mut().started.last_mut().unwrap().2.take();
+        sender.unwrap().send(done).unwrap();
+    }
+
+    fn works(&self) -> Vec<Work> {
+        self.0.borrow().started.iter().map(|s| s.0).collect()
+    }
+}
+
+impl Host for Fake {
+    fn snapshot(&self) -> Snapshot {
+        self.0.borrow().snapshot.clone()
+    }
+    fn network(&self) -> u64 {
+        self.0.borrow().network
+    }
+    fn start(&self, work: Work, stop: Arc<AtomicBool>) -> Receiver<Done> {
+        let (sender, receiver) = channel();
+        self.0.borrow_mut().started.push((work, stop, Some(sender)));
+        receiver
+    }
+    fn set_auto_check(&self, on: bool) -> Result<(), String> {
+        let mut world = self.0.borrow_mut();
+        if world.refuse_save {
+            return Err("disk is full".into());
+        }
+        world.snapshot.auto_check = on;
+        Ok(())
+    }
+}
+
+fn en(key: &str) -> String {
+    text::get(Lang::En, key)
+}
+
+fn labels(tray: &Tray<Fake>) -> Vec<(String, bool)> {
+    tray.menu()
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Action { label, enabled, .. } => Some((label, enabled)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Ticks every second of a span and returns the seconds when a check started.
+fn ticks(planner: &mut Planner, snapshot: &Snapshot, network: u64, from: u64, to: u64) -> Vec<u64> {
+    (from..to)
+        .filter(|now| planner.tick(*now, snapshot, network))
+        .collect()
+}
+
+#[test]
+fn checks_run_only_while_on_and_switched_on() {
+    let mut s = Fake::new().snapshot();
+    let mut planner = Planner::default();
+    assert!(ticks(&mut planner, &s, 1, 0, 8000).is_empty(), "off");
+    s.auto_check = true;
+    assert!(ticks(&mut planner, &s, 1, 8000, 16000).is_empty(), "off");
+    s.on = true;
+    s.auto_check = false;
+    assert!(ticks(&mut planner, &s, 1, 16000, 24000).is_empty());
+}
+
+#[test]
+fn a_check_follows_the_start_and_then_the_period() {
+    let mut s = Fake::new().snapshot();
+    s.on = true;
+    s.auto_check = true;
+    s.stamp = "a".into();
+    let mut planner = Planner::default();
+    assert_eq!(ticks(&mut planner, &s, 1, 0, 7500), [120, 3720, 7320]);
+    // A shorter or longer period applies without waiting for the old one to pass.
+    s.interval_hours = 6;
+    assert_eq!(ticks(&mut planner, &s, 1, 7500, 11000), [10920]);
+    s.interval_hours = 1;
+    assert_eq!(ticks(&mut planner, &s, 1, 11000, 14700), [14600]);
+}
+
+#[test]
+fn applying_again_postpones_and_a_new_network_hurries() {
+    let mut s = Fake::new().snapshot();
+    s.on = true;
+    s.auto_check = true;
+    s.stamp = "a".into();
+    let mut planner = Planner::default();
+    ticks(&mut planner, &s, 1, 0, 500);
+    s.stamp = "b".into();
+    assert!(ticks(&mut planner, &s, 1, 500, 4100).is_empty());
+    assert_eq!(ticks(&mut planner, &s, 1, 4100, 4101), [4100]);
+    // Right after a check the next one waits out the quiet time, and is not lost.
+    assert_eq!(ticks(&mut planner, &s, 2, 4110, 4500), [4400]);
+    assert_eq!(ticks(&mut planner, &s, 3, 6000, 6100), [6060]);
+    // Turned on later: Enable has just checked, so nothing runs at once.
+    s.on = false;
+    ticks(&mut planner, &s, 3, 6100, 6200);
+    s.on = true;
+    assert!(ticks(&mut planner, &s, 3, 6200, 9700).is_empty());
+}
+
+#[test]
+fn the_menu_and_the_look_follow_the_state() {
+    let fake = Fake::new();
+    let mut tray = Tray::new(fake.clone());
+    assert_eq!(tray.look(), Look::Off);
+    assert_eq!(tray.title(), en("Tray.Title.Off"));
+    let menu = labels(&tray);
+    assert!(menu.contains(&(en("Gui.Button.Enable"), true)));
+    assert!(menu.contains(&(en("Tray.Quit"), true)));
+    assert!(!menu.iter().any(|m| m.0 == en("Gui.Button.Stop")));
+
+    fake.turn(true, "a");
+    tray.tick(2);
+    assert_eq!(tray.look(), Look::On);
+    let menu = labels(&tray);
+    assert!(menu.contains(&(en("Gui.Button.Disable"), true)));
+    assert!(
+        menu.contains(&(en("Tray.QuitOn"), true)),
+        "says it stays on"
+    );
+
+    fake.turn(false, "");
+    fake.0.borrow_mut().snapshot.leftovers = true;
+    tray.tick(4);
+    assert_eq!(tray.look(), Look::Problem);
+    assert_eq!(tray.title(), en("Tray.Title.Leftovers"));
+    assert!(labels(&tray).contains(&(en("Gui.Button.Restore"), true)));
+}
+
+#[test]
+fn menu_actions_run_one_at_a_time_and_report() {
+    let fake = Fake::new();
+    let mut tray = Tray::new(fake.clone());
+    assert_eq!(tray.command(Command::Open), (true, None));
+    tray.command(Command::TurnOn);
+    assert_eq!(tray.look(), Look::Busy);
+    assert_eq!(tray.title(), en("Tray.Title.Enabling"));
+    let menu = labels(&tray);
+    assert!(menu.contains(&(en("Gui.Button.Enable"), false)));
+    assert!(menu.contains(&(en("Gui.Button.Stop"), true)));
+    for ignored in [Command::TurnOn, Command::TurnOff, Command::Check] {
+        tray.command(ignored);
+    }
+    assert_eq!(fake.works(), [Work::Enable]);
+    assert_eq!(tray.tick(1), None);
+    fake.turn(true, "a");
+    fake.finish(Done::Action(Outcome::Success));
+    assert_eq!(tray.tick(3), Some(en("Tray.Notice.On")));
+    assert_eq!(tray.look(), Look::On);
+
+    for (command, done, key) in [
+        (
+            Command::TurnOn,
+            Outcome::WithProblems,
+            "Tray.Notice.OnWithProblems",
+        ),
+        (
+            Command::TurnOn,
+            Outcome::NoResolver,
+            "Tray.Notice.EnableFailed",
+        ),
+        (Command::TurnOn, Outcome::Busy, "Gui.Outcome.Busy"),
+        (Command::TurnOff, Outcome::Success, "Tray.Notice.Off"),
+        (
+            Command::TurnOff,
+            Outcome::Failure,
+            "Tray.Notice.DisableFailed",
+        ),
+        (Command::TurnOff, Outcome::Cancelled, "Tray.Notice.Stopped"),
+    ] {
+        tray.command(command);
+        fake.finish(Done::Action(done));
+        assert_eq!(tray.tick(5), Some(en(key)), "{command:?} {done:?}");
+    }
+
+    // A run that dies without an answer must not leave the menu locked.
+    tray.command(Command::TurnOff);
+    assert_eq!(tray.title(), en("Tray.Title.Disabling"));
+    fake.0.borrow_mut().started.last_mut().unwrap().2 = None;
+    assert_eq!(tray.tick(7), Some(en("Tray.Notice.DisableFailed")));
+    tray.command(Command::Check);
+    fake.0.borrow_mut().started.last_mut().unwrap().2 = None;
+    assert_eq!(tray.tick(9), Some(en("Check.Broken")));
+}
+
+#[test]
+fn a_failure_is_reported_once_unless_the_user_asked() {
+    let fake = Fake::new();
+    fake.turn(true, "a");
+    fake.0.borrow_mut().snapshot.auto_check = true;
+    let mut tray = Tray::new(fake.clone());
+    let mut now = 0;
+    let mut planned = |tray: &mut Tray<Fake>, result| {
+        let before = fake.works().len();
+        while fake.works().len() == before {
+            now += 1;
+            tray.tick(now);
+        }
+        assert_eq!(fake.works().last(), Some(&Work::Check { repair: true }));
+        assert_eq!(tray.title(), en("Tray.Title.Checking"));
+        fake.finish(Done::Check(result));
+        now += 1;
+        tray.tick(now)
+    };
+    assert_eq!(planned(&mut tray, CheckResult::AllWork), None);
+    assert_eq!(
+        planned(&mut tray, CheckResult::Broken),
+        Some(en("Check.Broken"))
+    );
+    assert_eq!(tray.look(), Look::Problem);
+    assert_eq!(tray.title(), en("Tray.Title.Broken"));
+    assert_eq!(planned(&mut tray, CheckResult::Broken), None);
+    assert_eq!(planned(&mut tray, CheckResult::StillBroken), None);
+    assert_eq!(
+        planned(&mut tray, CheckResult::Repaired),
+        Some(en("Check.Repaired"))
+    );
+    assert_eq!(tray.look(), Look::On);
+
+    for (result, key) in [
+        (CheckResult::Broken, "Check.Broken"),
+        (CheckResult::Broken, "Check.Broken"),
+        (CheckResult::StillBroken, "Check.StillBroken"),
+        (CheckResult::AllWork, "Tray.Notice.AllWork"),
+        (CheckResult::NotEnabled, "Tray.Notice.Off"),
+    ] {
+        tray.command(Command::Check);
+        assert_eq!(fake.works().last(), Some(&Work::Check { repair: false }));
+        fake.finish(Done::Check(result));
+        assert_eq!(tray.tick(1), Some(en(key)), "{result:?}");
+    }
+}
+
+#[test]
+fn stop_automatic_checks_and_quit() {
+    let fake = Fake::new();
+    let mut tray = Tray::new(fake.clone());
+    tray.command(Command::ToggleAutoCheck);
+    assert!(fake.snapshot().auto_check);
+    assert!(tray.menu().iter().any(|i| matches!(
+        i,
+        Item::Action {
+            command: Command::ToggleAutoCheck,
+            checked: true,
+            ..
+        }
+    )));
+    fake.0.borrow_mut().refuse_save = true;
+    let (_, notice) = tray.command(Command::ToggleAutoCheck);
+    assert!(notice.unwrap().contains("disk is full"));
+
+    tray.command(Command::Check);
+    tray.command(Command::Stop);
+    assert!(fake.0.borrow().started[0].1.load(Ordering::Relaxed));
+    fake.finish(Done::Check(CheckResult::NotEnabled));
+    tray.tick(1);
+
+    tray.command(Command::TurnOn);
+    tray.command(Command::Quit);
+    assert!(!tray.should_quit(), "the run ends first");
+    assert!(fake.0.borrow().started[1].1.load(Ordering::Relaxed));
+    fake.finish(Done::Action(Outcome::Cancelled));
+    tray.tick(3);
+    assert!(tray.should_quit());
+    tray.command(Command::TurnOn);
+    assert_eq!(fake.works().len(), 2, "nothing starts while quitting");
+}
+
+#[test]
+fn the_icon_shows_the_state() {
+    let base = include_bytes!("../../assets/icon-64.rgba");
+    let looks = [Look::Off, Look::On, Look::Problem, Look::Busy];
+    let icons: Vec<Vec<u8>> = looks.iter().map(|l| icon(base, *l)).collect();
+    for (i, a) in icons.iter().enumerate() {
+        assert_eq!(a.len(), base.len());
+        assert!(icons.iter().skip(i + 1).all(|b| a != b));
+    }
+    assert!(
+        icons[0].as_chunks::<4>().0.iter().all(|p| p[3] == 0 || {
+            let spread = p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap();
+            spread <= 14
+        }),
+        "grey while off"
+    );
+    let centre = (45 * 64 + 45) * 4;
+    assert_eq!(icons[1][centre..centre + 4], [46, 190, 67, 255]);
+}
+
+#[test]
+fn menu_answers_never_decide_for_the_user() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut quiet = Quiet {
+        stop: stop.clone(),
+        confirm_wanted: false,
+    };
+    assert_eq!(quiet.required_failure(&[]), RequiredChoice::Exit);
+    assert_eq!(quiet.hosts_entries(&[]), HostsChoice::Keep);
+    assert!(quiet.confirm_changes(&[]) && !quiet.damaged_ledger("x") && !quiet.cancelled());
+    quiet.confirm_wanted = true;
+    stop.store(true, Ordering::Relaxed);
+    assert!(!quiet.confirm_changes(&[]) && quiet.cancelled());
+}

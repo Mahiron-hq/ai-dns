@@ -1,10 +1,13 @@
 //! The window: one status card, one big button, settings in two levels and a first-run guide.
 
 pub mod settings_view;
+pub mod switch;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(windows)]
+mod window;
 pub mod worker;
 
 use std::time::Duration;
@@ -14,6 +17,8 @@ use aidns_core::flow::status::Status;
 use aidns_core::flow::{Event, Level, Outcome};
 use aidns_core::text::{self, Lang};
 use eframe::egui::{self, Align2, Color32, RichText};
+
+use crate::autostart::Autostart;
 
 use crate::runner::{self, Action};
 use settings_view::{Store, SystemStore};
@@ -115,6 +120,12 @@ pub struct App {
     store: std::rc::Rc<dyn Store>,
     starter: Starter,
     show_details: bool,
+    autostart: Option<Autostart>,
+    autostart_error: Option<String>,
+    /// What the ledger looked like when the status was last read.
+    seen: String,
+    looked: std::time::Instant,
+    look_every: Duration,
     new_version: Option<String>,
     update_check: Option<std::sync::mpsc::Receiver<Option<String>>>,
 }
@@ -152,11 +163,16 @@ impl App {
             follow_up: None,
             last_log: None,
             settings: settings_view::SettingsView::load(store.clone()),
-            store,
             starter,
             show_details: false,
+            autostart: store.autostart(),
+            autostart_error: None,
+            seen: store.stamp(),
+            looked: std::time::Instant::now(),
+            look_every: Duration::from_secs(2),
             new_version: None,
             update_check: None,
+            store,
         }
     }
 
@@ -221,6 +237,7 @@ impl App {
         }
         if let Some((outcome, status, log, action)) = finished {
             self.job = None;
+            self.seen = self.store.stamp();
             if let Some((first, first_outcome)) = self.follow_up.take() {
                 self.last_action = Some(first);
                 self.last_outcome = Some(first_outcome);
@@ -237,6 +254,20 @@ impl App {
         }
         if self.job.is_some() {
             ctx.request_repaint_after(Duration::from_millis(150));
+        }
+    }
+
+    /// The icon can turn AI-DNS on or off while the window is open.
+    fn watch_changes(&mut self, ctx: &egui::Context) {
+        ctx.request_repaint_after(self.look_every);
+        if self.looked.elapsed() < self.look_every {
+            return;
+        }
+        self.looked = std::time::Instant::now();
+        let now = self.store.stamp();
+        if self.job.is_none() && self.screen == Screen::Main && now != self.seen {
+            self.seen = now;
+            self.start(ctx, Action::Status, Options::default());
         }
     }
 
@@ -376,6 +407,7 @@ impl App {
         if let Some(action) = chosen {
             self.start(ctx, action, Options::default());
         }
+        self.start_with_windows(ui);
         ui.add_space(12.0);
         if busy {
             self.progress(ui);
@@ -419,6 +451,31 @@ impl App {
         }
         if self.show_details {
             self.details(ui);
+        }
+    }
+
+    fn start_with_windows(&mut self, ui: &mut egui::Ui) {
+        let Some(autostart) = self.autostart else {
+            return;
+        };
+        ui.add_space(14.0);
+        ui.separator();
+        let mut on = autostart.on;
+        if switch::switch(ui, &mut on, &self.t("Gui.Autostart")).changed() {
+            self.autostart_error = self.store.set_autostart(on).err();
+            self.autostart = self.store.autostart();
+        }
+        self.hint(ui, "Gui.Autostart.Hint");
+        if autostart.unprotected && autostart.on {
+            ui.label(
+                RichText::new(self.t("Gui.Autostart.Unprotected"))
+                    .small()
+                    .color(AMBER),
+            );
+        }
+        if let Some(e) = &self.autostart_error {
+            let message = text::format(self.lang, "Gui.Autostart.Failed", std::slice::from_ref(e));
+            ui.label(RichText::new(message).small().color(RED));
         }
     }
 
@@ -599,6 +656,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.poll(ctx);
+        self.watch_changes(ctx);
         if let Some(found) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
             self.new_version = found;
             self.update_check = None;
@@ -642,6 +700,7 @@ impl eframe::App for App {
                         let lang_before = self.settings.state.settings.language;
                         if self.settings.show(ui, self.lang) {
                             self.screen = Screen::Main;
+                            self.autostart = self.store.autostart();
                         }
                         if self.settings.state.settings.language != lang_before {
                             self.lang =
@@ -665,6 +724,19 @@ fn icon() -> egui::IconData {
 
 /// Opens the main window.
 pub fn run_window() -> i32 {
+    #[cfg(windows)]
+    let _only = {
+        let name = format!(
+            "AI-DNS-Window-{}",
+            std::env::var("USERNAME").unwrap_or_default()
+        );
+        let Some(guard) = crate::instance::acquire(&name) else {
+            window::bring_to_front("AI-DNS");
+            return 0;
+        };
+        crate::tray::windows::ensure_running();
+        guard
+    };
     let platform = aidns_system::current();
     let state = runner::settings(platform.as_ref());
     let lang = crate::lang::resolve(None, state.settings.language);
@@ -710,153 +782,15 @@ pub fn run_window() -> i32 {
     if result.is_ok() { 0 } else { 1 }
 }
 
-/// The small window of the scheduled check, with a way to stop it and switch the checks off.
-pub fn run_background_check() -> i32 {
-    let platform = aidns_system::current();
-    if !crate::schedule::due(platform.as_ref(), aidns_system::unix_now()) {
-        return 0;
+/// The `--tray` process. Linux has no icon, so it opens the window.
+pub fn run_tray() -> i32 {
+    #[cfg(windows)]
+    {
+        crate::tray::windows::run()
     }
-    let state = runner::settings(platform.as_ref());
-    let lang = crate::lang::resolve(None, state.settings.language);
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("AI-DNS")
-            .with_inner_size([420.0, 170.0])
-            .with_always_on_top()
-            .with_resizable(false)
-            .with_icon(icon()),
-        ..Default::default()
-    };
-    let result = eframe::run_native(
-        "AI-DNS check",
-        options,
-        Box::new(move |cc| {
-            apply_style(&cc.egui_ctx);
-            Ok(Box::new(BackgroundCheck::new(
-                lang,
-                std::rc::Rc::new(SystemStore),
-                move |stop| {
-                    let platform = aidns_system::current();
-                    match aidns_probe::LiveNetwork::system() {
-                        Ok(network) => crate::schedule::run_check(
-                            &crate::runner::Context {
-                                platform: platform.as_ref(),
-                                network: &network,
-                                lang,
-                                schedule: &|_, _| Ok(()),
-                            },
-                            &stop,
-                            true,
-                        ),
-                        Err(_) => crate::schedule::CheckResult::Broken,
-                    }
-                },
-                Box::new(move |result| crate::schedule::report_check(result, lang)),
-            )))
-        }),
-    );
-    if result.is_ok() { 0 } else { 1 }
-}
-
-pub struct BackgroundCheck {
-    lang: Lang,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    result: std::sync::mpsc::Receiver<crate::schedule::CheckResult>,
-    done: Option<crate::schedule::CheckResult>,
-    turned_off: bool,
-    store: std::rc::Rc<dyn Store>,
-    report: Box<dyn Fn(crate::schedule::CheckResult)>,
-}
-
-impl BackgroundCheck {
-    pub fn new(
-        lang: Lang,
-        store: std::rc::Rc<dyn Store>,
-        check: impl FnOnce(
-            std::sync::Arc<std::sync::atomic::AtomicBool>,
-        ) -> crate::schedule::CheckResult
-        + Send
-        + 'static,
-        report: Box<dyn Fn(crate::schedule::CheckResult)>,
-    ) -> Self {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (sender, result) = std::sync::mpsc::channel();
-        let flag = stop.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(check(flag));
-        });
-        BackgroundCheck {
-            lang,
-            stop,
-            result,
-            done: None,
-            turned_off: false,
-            store,
-            report,
-        }
-    }
-}
-
-impl eframe::App for BackgroundCheck {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.done.is_none()
-            && let Ok(result) = self.result.try_recv()
-        {
-            self.done = Some(result);
-            (self.report)(result);
-            if matches!(
-                result,
-                crate::schedule::CheckResult::AllWork | crate::schedule::CheckResult::NotEnabled
-            ) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-        ctx.request_repaint_after(Duration::from_millis(200));
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if self.done.is_none() {
-                    ui.spinner();
-                }
-                ui.label(text::get(
-                    self.lang,
-                    if self.done.is_none() {
-                        "Gui.Background.Running"
-                    } else {
-                        "Gui.Background.Done"
-                    },
-                ));
-            });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if self.done.is_none()
-                    && ui.button(text::get(self.lang, "Gui.Button.Stop")).clicked()
-                {
-                    self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                if !self.turned_off
-                    && ui
-                        .button(text::get(self.lang, "Gui.Background.TurnOff"))
-                        .clicked()
-                {
-                    let mut state = self.store.load();
-                    state.settings.auto_check.enabled = false;
-                    self.turned_off = self.store.save(&mut state).is_ok();
-                }
-                if self.done.is_some()
-                    && ui
-                        .button(text::get(self.lang, "Gui.Background.Close"))
-                        .clicked()
-                {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            if self.turned_off {
-                ui.label(
-                    RichText::new(text::get(self.lang, "Gui.Background.TurnedOff")).color(GREY),
-                );
-            }
-        });
+    #[cfg(not(windows))]
+    {
+        run_window()
     }
 }
 

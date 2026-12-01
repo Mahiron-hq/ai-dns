@@ -112,7 +112,7 @@ function Get-NetworkSnapshot {
             @(Get-ChildItem -LiteralPath $legacyRoot -Force | ForEach-Object { $_.Name })
         }
         Task      = Get-SafeValue {
-            $task = Get-ScheduledTask -TaskPath '\AI-DNS\' -TaskName 'Check' -ErrorAction SilentlyContinue
+            $task = Get-ScheduledTask -TaskPath '\AI-DNS\' -TaskName 'Autostart' -ErrorAction SilentlyContinue
             if ($null -eq $task) { 'absent' } else { [string]$task.State }
         }
         Processes = Get-SafeValue { @(Get-Process | Where-Object { $_.ProcessName -match $toolPattern } | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) }
@@ -228,7 +228,10 @@ while ($true) {
     $logsBefore = @(Get-ChildItem -LiteralPath (Join-Path $dataRoot 'logs') -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     $clock = [Diagnostics.Stopwatch]::StartNew()
     if ($action.Label -eq 'window') {
-        $code = (Start-Process -FilePath $window -Wait -PassThru).ExitCode
+        $process = Start-Process -FilePath $window -PassThru
+        $null = $process.Handle
+        $process.WaitForExit()
+        $code = $process.ExitCode
     } else {
         & $Cli --language ru @($action.Arguments)
         $code = $LASTEXITCODE

@@ -14,11 +14,14 @@ use egui_kittest::kittest::Queryable;
 use super::settings_view::Store;
 use super::worker::{Job, Message};
 use super::{Starter, runner::Action};
+use crate::autostart::Autostart;
 
 pub struct MemoryStore {
     pub state: RefCell<SettingsState>,
     pub saves: Cell<usize>,
     pub fail: Cell<bool>,
+    pub autostart: Cell<Option<Autostart>>,
+    pub stamp: RefCell<String>,
 }
 
 impl MemoryStore {
@@ -32,6 +35,8 @@ impl MemoryStore {
             }),
             saves: Cell::new(0),
             fail: Cell::new(false),
+            autostart: Cell::new(None),
+            stamp: RefCell::new(String::new()),
         })
     }
 }
@@ -56,6 +61,23 @@ impl Store for MemoryStore {
         } else {
             Ok(PathBuf::from("report.zip"))
         }
+    }
+
+    fn autostart(&self) -> Option<Autostart> {
+        self.autostart.get()
+    }
+
+    fn set_autostart(&self, on: bool) -> Result<(), String> {
+        if self.fail.get() {
+            return Err("disk is full".into());
+        }
+        self.autostart
+            .set(self.autostart.get().map(|a| Autostart { on, ..a }));
+        Ok(())
+    }
+
+    fn stamp(&self) -> String {
+        self.stamp.borrow().clone()
     }
 }
 

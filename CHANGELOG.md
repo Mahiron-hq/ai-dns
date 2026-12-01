@@ -13,7 +13,7 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 ### Added
 
 - A window with one main button, a three-step first-run guide, a status card, progress with a Stop
-  button, and settings in two levels (basic and advanced). The command line `ai-dns-cli` keeps
+  button, and settings on one page. The command line `ai-dns-cli` keeps
   every action for scripts, with `status --json` and a `report` command.
 - Linux: systemd-resolved (routing domains in a drop-in file) or a plain `/etc/resolv.conf`,
   browser policies for Chrome, Chromium, Edge and Brave, `.deb`, `.rpm` and `.tar.gz` packages.
@@ -26,8 +26,12 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - Detection of DNS interception on port 53; resolvers are then checked and used over
   DNS-over-HTTPS only.
 - Microsoft Copilot and Grok (not checked by default), GitHub Copilot and Cursor (preferred).
-- Scheduled checks (Task Scheduler or a systemd timer) that run only while AI-DNS is on and show
-  a small window with Stop and a way to switch them off.
+- Windows: an icon next to the clock that shows the state and turns AI-DNS on or off, checks the
+  sites, stops a running action, switches automatic checks off and quits. A "Start with Windows"
+  switch brings it back at sign-in.
+- Automatic checks that run only while AI-DNS is on: from the icon on Windows, from a systemd
+  timer on Linux. They report a failure with a notification.
+- Settings on one page with large switches; the advanced section is folded.
 - The provider list in `catalog/` is signed with Ed25519, and the signature is checked before a
   downloaded list is used. A stale cache is used for at most 14 days.
 - After a change the old connections to the AI services are closed and browsers are told to read
