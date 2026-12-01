@@ -31,6 +31,9 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - The provider list in `catalog/` is signed with Ed25519, and the signature is checked before a
   downloaded list is used. A stale cache is used for at most 14 days.
 - After a DNS change the open browsers are named, with a request to restart them.
+- `status` ends by saying whether AI-DNS is on, off, partly restored or changed by something
+  else. `enable` on a system where it is already on and works changes nothing.
+- The command line shows a running clock for the current step.
 - Release files are built in CI with a GitHub build attestation and `SHA256SUMS.txt`.
 
 ### Changed
@@ -51,6 +54,7 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - The PowerShell version. `src/providers.json` stays for six months so that 3.x copies keep
   receiving provider updates.
 - The DoH template of Shecan, whose certificate has expired.
+- The providers GeoHide EU, Astracat, XyZ DNS and Begzar, which no longer answer.
 
 ## [3.1.1] - 2026-11-26
 
