@@ -1,22 +1,26 @@
 //! The DnsClient and NetAdapter cmdlets through a fixed script. The operation and its data travel
-//! as JSON on standard input, so nothing from the caller is ever parsed as code.
+//! as JSON on standard input, so nothing from the caller is ever parsed as code. One PowerShell
+//! serves a whole run: starting it and loading the cmdlets takes most of a second each time.
 
-use std::time::Duration;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use aidns_core::platform::{SysError, SysResult};
 use base64::Engine;
 use serde_json::{Value, json};
 
-use crate::exec;
-
 const SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-$data = $request.data
-function Emit($value) { ConvertTo-Json -InputObject $value -Depth 5 -Compress }
-try {
+function Emit($value) { [Console]::Out.WriteLine('aidns:' + (ConvertTo-Json -InputObject $value -Depth 5 -Compress)) }
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+    try {
+    $request = $line | ConvertFrom-Json
+    $data = $request.data
     switch ($request.op) {
         'set_dns' {
             if (@($data.servers).Count -eq 0) { $null = Set-DnsClientServerAddress -InterfaceIndex $data.index -ResetServerAddresses }
@@ -50,10 +54,10 @@ try {
         'flush' { $null = Clear-DnsClientCache; Emit $true }
         default { throw "unknown operation $($request.op)" }
     }
-}
-catch {
-    Emit @{ aidnsError = $_.Exception.Message }
-    exit 1
+    }
+    catch {
+        Emit @{ aidnsError = $_.Exception.Message }
+    }
 }
 "#;
 
@@ -68,46 +72,121 @@ fn powershell() -> String {
     format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
 }
 
-/// Runs one operation and returns its JSON result.
-pub fn call(op: &str, data: Value) -> SysResult<Value> {
-    run(op, data, "")
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// A running PowerShell that answers one request per line.
+struct Session {
+    child: Child,
+    input: ChildStdin,
+    output: Receiver<String>,
 }
 
-fn run(op: &str, data: Value, prelude: &str) -> SysResult<Value> {
-    let input = json!({ "op": op, "data": data }).to_string();
-    let script = encoded(prelude);
-    let args = [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-EncodedCommand",
-        script.as_str(),
-    ];
-    let out = exec::run(
-        &powershell(),
-        &args,
-        Some(input.as_bytes()),
-        Duration::from_secs(60),
-    )
-    .map_err(|e| SysError::Failed(e.to_string()))?;
-    // The answer is the last line; anything a cmdlet writes to the host comes before it.
-    let text = out.stdout.trim().lines().last().unwrap_or("").trim();
-    if !out.success() {
-        let reported = serde_json::from_str::<Value>(text)
-            .ok()
-            .and_then(|v| v["aidnsError"].as_str().map(str::to_string));
-        return Err(SysError::Failed(match reported {
-            Some(message) => format!("{op}: {message}"),
-            None => out.describe(op),
-        }));
+impl Session {
+    fn start(prelude: &str) -> std::io::Result<Session> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = encoded(prelude);
+        let mut child = Command::new(powershell())
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                script.as_str(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let (Some(input), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(std::io::Error::other("no pipes"));
+        };
+        let (sender, output) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+                if sender
+                    .send(String::from_utf8_lossy(&line).into_owned())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Ok(Session {
+            child,
+            input,
+            output,
+        })
     }
-    if text.is_empty() {
-        return Ok(Value::Null);
+
+    fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
     }
-    serde_json::from_str(text)
-        .map_err(|e| SysError::Failed(format!("{op}: unreadable answer: {e}")))
+
+    /// The answer carries a mark; anything a cmdlet writes to the host comes without it.
+    fn ask(&mut self, request: &str, limit: Duration) -> std::io::Result<String> {
+        writeln!(self.input, "{request}")?;
+        self.input.flush()?;
+        let started = Instant::now();
+        loop {
+            let line = self
+                .output
+                .recv_timeout(limit.saturating_sub(started.elapsed()))
+                .map_err(|_| std::io::Error::other("PowerShell did not answer"))?;
+            if let Some(answer) = line.trim().strip_prefix("aidns:") {
+                return Ok(answer.to_string());
+            }
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+/// Ends the PowerShell kept between calls; the next call starts a new one.
+pub fn release() {
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+}
+
+/// Runs one operation and returns its JSON result.
+pub fn call(op: &str, data: Value) -> SysResult<Value> {
+    let mut kept = SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    run(&mut kept, "", op, data)
+}
+
+fn run(kept: &mut Option<Session>, prelude: &str, op: &str, data: Value) -> SysResult<Value> {
+    let failed = |what: String| SysError::Failed(format!("{op}: {what}"));
+    let request = json!({ "op": op, "data": data }).to_string();
+    let running = kept.take().and_then(|mut s| s.alive().then_some(s));
+    let mut session = match running {
+        Some(session) => session,
+        None => Session::start(prelude).map_err(|e| failed(e.to_string()))?,
+    };
+    // A request is never sent twice: a change that got no answer may still have been made.
+    let answer = session
+        .ask(&request, LIMIT)
+        .map_err(|e| failed(e.to_string()))?;
+    *kept = Some(session);
+    let value: Value =
+        serde_json::from_str(&answer).map_err(|e| failed(format!("unreadable answer: {e}")))?;
+    match value["aidnsError"].as_str() {
+        Some(message) => Err(failed(message.to_string())),
+        None => Ok(value),
+    }
 }
 
 #[cfg(test)]
@@ -119,7 +198,7 @@ mod tests {
     fn what_if(op: &str, data: Value) {
         let prelude = "$PSDefaultParameterValues = @{ '*:WhatIf' = $true }
 ";
-        if let Err(e) = run(op, data.clone(), prelude) {
+        if let Err(e) = run(&mut None, prelude, op, data.clone()) {
             panic!("{op} {data}: {e}");
         }
     }
@@ -148,6 +227,39 @@ mod tests {
             json!({ "address": "203.0.113.7", "template": "https://zz.invalid/dns-query", "fallback": true }),
         );
         what_if("flush", json!({}));
+    }
+
+    #[test]
+    fn one_powershell_serves_many_calls() {
+        let mut kept = None;
+        run(&mut kept, "", "nrpt_list", json!({})).unwrap();
+        let first = kept.as_ref().unwrap().child.id();
+        let started = Instant::now();
+        for _ in 0..8 {
+            run(&mut kept, "", "nrpt_list", json!({})).unwrap();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+        // An error does not end it.
+        run(&mut kept, "", "unknown", json!({})).unwrap_err();
+        assert_eq!(kept.as_ref().unwrap().child.id(), first);
+        // One that died is replaced.
+        kept.as_mut().unwrap().child.kill().unwrap();
+        kept.as_mut().unwrap().child.wait().unwrap();
+        run(&mut kept, "", "nrpt_list", json!({})).unwrap();
+        assert_ne!(kept.as_ref().unwrap().child.id(), first);
+    }
+
+    #[test]
+    fn a_silent_powershell_is_given_up_on() {
+        let mut session = Session::start("Start-Sleep -Seconds 30\n").unwrap();
+        assert!(session.ask("{}", Duration::from_millis(300)).is_err());
+        release();
+        call("nrpt_list", json!({})).unwrap();
+        release();
     }
 
     #[test]

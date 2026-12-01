@@ -3,6 +3,7 @@
 
 mod native;
 mod powershell;
+pub use powershell::release;
 
 use std::net::IpAddr;
 use std::path::PathBuf;

@@ -11,6 +11,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use aidns_core::platform::{Platform, ProcessInfo};
 
+/// Ends the helper processes a run kept for speed.
+pub fn release() {
+    #[cfg(windows)]
+    windows::release();
+}
+
 /// The platform of the running system.
 pub fn current() -> Box<dyn Platform> {
     #[cfg(windows)]
