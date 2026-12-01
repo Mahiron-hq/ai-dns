@@ -139,6 +139,7 @@ impl Run<'_, '_> {
             return true;
         }
         let target = change.target();
+        let what = change.what();
         self.ledger.begin(change);
         if let Err(e) = save_ledger(self.deps.platform, self.ledger) {
             self.deps.fail("Apply.LedgerFailed", &[e.to_string()]);
@@ -156,8 +157,8 @@ impl Run<'_, '_> {
                 true
             }
             Err(e) => {
-                self.deps
-                    .fail("Apply.Failed", &[description, e.to_string()]);
+                self.deps.trace(format!("{description}: {e}"));
+                self.deps.fail("Apply.Failed", &[what, e.to_string()]);
                 self.problems += 1;
                 false
             }
@@ -263,7 +264,23 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
         Change::Nrpt { .. } => use_nrpt,
         _ => false,
     };
-    let reconciled = rollback::rollback(deps, ledger, &stale, false, dry_run);
+    // IPv6 that cannot be switched back on stays recorded for the next attempt and does not stop
+    // the run; anything else could clash with what comes next.
+    let ipv6 = |c: &Change| matches!(c, Change::Ipv6Off { .. });
+    let left_over = rollback::rollback(
+        deps,
+        ledger,
+        &|c: &Change| ipv6(c) && stale(c),
+        false,
+        dry_run,
+    );
+    let reconciled = rollback::rollback(
+        deps,
+        ledger,
+        &|c: &Change| !ipv6(c) && stale(c),
+        false,
+        dry_run,
+    );
     if !reconciled.clean() {
         return Applied2::RolledBack(reconciled);
     }
@@ -285,7 +302,7 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
         ledger,
         dry_run,
         touched: BTreeSet::new(),
-        problems: 0,
+        problems: left_over.failed,
     };
     let mut critical = false;
 

@@ -10,4 +10,5 @@ pub mod logfile;
 pub mod report;
 pub mod runner;
 pub mod schedule;
+pub mod timeline;
 pub mod update;

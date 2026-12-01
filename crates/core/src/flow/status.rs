@@ -49,6 +49,8 @@ pub struct Status {
     pub required_failing: usize,
     /// AI-DNS 2.x or 3.x has changed this system and 4.0 has not taken over yet.
     pub legacy: bool,
+    /// What was configured is still configured.
+    pub in_place: bool,
 }
 
 impl Status {
@@ -274,10 +276,25 @@ pub fn status(
         }
     }
     let working = statuses.iter().filter(|s| s.verdict.ok).count();
+    let in_place = ledger.is_ok_and(|l| super::actions::still_in_place(deps, l));
+    // The last lines answer the first question: is it on, and do the services open.
+    match &applied {
+        Some(a) if in_place => deps.ok("Status.On", std::slice::from_ref(&a.provider)),
+        Some(_) => deps.warn("Status.Disturbed", &[]),
+        None if legacy => deps.warn("Status.LegacyOn", &[]),
+        None if owned > 0 => deps.warn("Status.Leftovers", &[s(owned)]),
+        None => deps.note("Status.Off", &[]),
+    }
+    let counts = [s(working), s(statuses.len())];
     if required_failing == 0 {
-        deps.ok("Status.Summary", &[s(working), s(statuses.len())]);
+        deps.ok("Status.Summary", &counts);
     } else {
-        deps.warn("Status.SummaryRequired", &[s(required_failing)]);
+        let key = if applied.is_some() {
+            "Status.SummaryRequired"
+        } else {
+            "Status.SummaryOff"
+        };
+        deps.warn(key, &counts);
     }
     Status {
         applied,
@@ -290,6 +307,7 @@ pub fn status(
         services: statuses,
         required_failing,
         legacy,
+        in_place,
     }
 }
 
@@ -319,6 +337,79 @@ mod tests {
         assert_eq!(
             (ok.error, ok.addresses),
             (ProbeError::None, vec![ip("9.1.1.1")])
+        );
+    }
+
+    #[test]
+    fn the_last_lines_say_whether_it_is_on() {
+        let (platform, net) = world();
+        let mut ledger = Ledger::new("PC", "now");
+        let verdict = |ledger: &Ledger| {
+            let mut reporter = crate::flow::Collector::default();
+            let mut interaction = crate::flow::Unattended::default();
+            let st = {
+                let mut deps = Deps {
+                    platform: &platform,
+                    network: &net,
+                    reporter: &mut reporter,
+                    interaction: &mut interaction,
+                    bundled_catalog: crate::flow::catalog::tests::BUNDLED,
+                    catalog_key: crate::flow::tests_support::public_key(),
+                };
+                status(&mut deps, &Settings::default(), Ok(ledger))
+            };
+            let keys = [
+                "Status.On",
+                "Status.Off",
+                "Status.Disturbed",
+                "Status.LegacyOn",
+                "Status.Leftovers",
+            ];
+            let said: Vec<String> = reporter
+                .events
+                .iter()
+                .filter(|e| keys.contains(&e.key.as_str()))
+                .map(|e| e.key.clone())
+                .collect();
+            (st.in_place, said)
+        };
+        assert_eq!(verdict(&ledger), (true, vec!["Status.Off".to_string()]));
+
+        let route = crate::ledger::Change::Nrpt {
+            id: "{R}".into(),
+            namespaces: vec![".chatgpt.com".into()],
+            servers: vec![ip("8.8.1.1")],
+        };
+        ledger.begin(route.clone());
+        ledger.confirm(&route.target());
+        assert_eq!(verdict(&ledger).1, vec!["Status.Leftovers".to_string()]);
+
+        ledger.applied = Some(Applied {
+            time: "t".into(),
+            mode: "split".into(),
+            servers: vec![ip("8.8.1.1")],
+            provider: "Alpha".into(),
+        });
+        assert_eq!(
+            verdict(&ledger),
+            (false, vec!["Status.Disturbed".to_string()])
+        );
+        platform.state.borrow_mut().nrpt.push(NrptRule {
+            id: "{R}".into(),
+            namespaces: vec![".chatgpt.com".into()],
+            servers: vec![ip("8.8.1.1")],
+            comment: MARK.into(),
+        });
+        assert_eq!(verdict(&ledger), (true, vec!["Status.On".to_string()]));
+
+        platform
+            .state
+            .borrow_mut()
+            .files
+            .insert("legacy/state.json".into(), b"{}".to_vec());
+        assert_eq!(
+            verdict(&Ledger::new("PC", "now")).1,
+            vec!["Status.LegacyOn".to_string()]
         );
     }
 

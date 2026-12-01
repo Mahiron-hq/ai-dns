@@ -141,6 +141,69 @@ pub fn adopt_legacy(deps: &mut Deps, ledger: &mut Ledger) -> bool {
     true
 }
 
+/// Whether what the ledger says was configured is still configured.
+pub(crate) fn still_in_place(deps: &Deps, ledger: &Ledger) -> bool {
+    ledger.records.iter().all(|r| match &r.change {
+        Change::AdapterDns {
+            adapter,
+            applied: Some(applied),
+            ..
+        } => deps
+            .platform
+            .adapters()
+            .unwrap_or_default()
+            .iter()
+            .find(|a| a.id.eq_ignore_ascii_case(adapter))
+            .is_none_or(|a| {
+                applied
+                    .iter()
+                    .all(|ip| !ip.is_ipv4() || a.static_v4.contains(ip))
+            }),
+        Change::Nrpt { id, .. } => deps
+            .platform
+            .nrpt_rules()
+            .unwrap_or_default()
+            .iter()
+            .any(|rule| rule.id.eq_ignore_ascii_case(id)),
+        Change::File {
+            path,
+            written_sha256,
+            ..
+        } => deps
+            .platform
+            .read_file(path)
+            .ok()
+            .flatten()
+            .is_some_and(|bytes| ledger::sha256_hex(&bytes) == *written_sha256),
+        _ => true,
+    })
+}
+
+/// Enable on a system where it is already on and works changes nothing; Update picks again.
+fn already_working(deps: &mut Deps, state: &SettingsState, ledger: &Ledger) -> bool {
+    let Some(applied) = ledger.applied.clone() else {
+        return false;
+    };
+    if !still_in_place(deps, ledger) {
+        deps.warn("Enable.Disturbed", &[]);
+        return false;
+    }
+    deps.step("Step.AlreadyOn");
+    let intercepted = deps.network.dns_intercepted();
+    let (statuses, _) = check_services(deps, &state.settings.service_table(), intercepted);
+    let broken = statuses
+        .iter()
+        .filter(|s| s.mode == Mode::Required && !s.verdict.ok)
+        .count();
+    if broken == 0 {
+        deps.ok("Enable.AlreadyOn", &[applied.provider]);
+        true
+    } else {
+        deps.warn("Enable.OnButBroken", &[s(broken)]);
+        false
+    }
+}
+
 fn search_options(options: &Options) -> SearchOptions {
     SearchOptions {
         refresh: options.refresh,
@@ -164,7 +227,7 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
         Err(outcome) => return outcome,
     };
     if !options.test_only {
-        adopt_legacy(deps, &mut ledger);
+        let adopted = adopt_legacy(deps, &mut ledger);
         if ledger.records.iter().any(|r| r.pending) {
             deps.warn("Ledger.Interrupted", &[]);
             let pending: Vec<String> = ledger
@@ -183,6 +246,14 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
             if !summary.clean() {
                 return Outcome::Interrupted;
             }
+        }
+        // Update comes with keep_on_failure and always picks again.
+        if !adopted
+            && !options.dry_run
+            && !options.keep_on_failure
+            && already_working(deps, state, &ledger)
+        {
+            return Outcome::Success;
         }
     }
 
@@ -235,7 +306,10 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
     let problems = match apply(deps, &found, &mut ledger, options.dry_run) {
         Applied2::Done { problems } => problems,
         Applied2::Declined => return Outcome::Cancelled,
-        Applied2::RolledBack(_) => return Outcome::Failure,
+        Applied2::RolledBack(_) => {
+            deps.fail("Enable.Failed", &[]);
+            return Outcome::Failure;
+        }
     };
     deps.step("Step.Verify");
     if options.dry_run {
@@ -349,7 +423,8 @@ pub fn disable(deps: &mut Deps, options: Options) -> Outcome {
                         Ok(()) => deps.ok("Rollback.Reset", std::slice::from_ref(&a.name)),
                         Err(e) => {
                             problems += 1;
-                            deps.fail("Rollback.Failed", &[a.name.clone(), e.to_string()]);
+                            let what = format!("What.Dns|{}", a.name);
+                            deps.fail("Rollback.Failed", &[what, e.to_string()]);
                         }
                     }
                 }
@@ -376,7 +451,12 @@ pub fn disable(deps: &mut Deps, options: Options) -> Outcome {
     }
     ask_browser_restart(deps);
     if problems == 0 {
-        deps.ok("Rollback.Done", &[s(summary.reverted)]);
+        let key = if options.dry_run {
+            "DryRun.RestoreDone"
+        } else {
+            "Rollback.Done"
+        };
+        deps.ok(key, &[s(summary.reverted)]);
         Outcome::Success
     } else {
         deps.warn("Common.CompletedWithIssues", &[s(problems)]);
@@ -560,6 +640,205 @@ mod tests {
             enable(d, &mut state, opts())
         });
         assert_eq!(outcome, Outcome::Failure);
+    }
+
+    fn run_enable(
+        platform: &FakePlatform,
+        net: &TestNet,
+        state: &mut SettingsState,
+        options: Options,
+    ) -> (Outcome, Collector) {
+        with(platform, net, &mut Unattended::default(), |d| {
+            enable(d, state, options)
+        })
+    }
+
+    fn changes(platform: &FakePlatform) -> usize {
+        platform
+            .state
+            .borrow()
+            .calls
+            .iter()
+            .filter(|c| {
+                ["add_", "remove_", "set_", "write_"]
+                    .iter()
+                    .any(|p| c.starts_with(p))
+            })
+            .count()
+    }
+
+    #[test]
+    fn changed_adapters_and_files_are_noticed() {
+        let (platform, net) = working_world();
+        let wifi = platform.state.borrow().adapters[0].clone();
+        let ours: std::net::IpAddr = "8.8.1.1".parse().unwrap();
+        let mut ledger = Ledger::new("PC", "now");
+        ledger.records.push(Record {
+            change: Change::AdapterDns {
+                adapter: wifi.id.clone(),
+                name: wifi.name.clone(),
+                before_v4: vec![],
+                before_v6: vec![],
+                applied: Some(vec![ours, "2a00::1".parse().unwrap()]),
+            },
+            pending: false,
+        });
+        ledger.records.push(Record {
+            change: Change::File {
+                path: "/etc/resolv.conf".into(),
+                before: None,
+                written_sha256: ledger::sha256_hex(b"ours"),
+            },
+            pending: false,
+        });
+        let in_place = |ledger: &Ledger| {
+            let mut found = false;
+            with(&platform, &net, &mut Unattended::default(), |d| {
+                found = still_in_place(d, ledger);
+                Outcome::Success
+            });
+            found
+        };
+        assert!(!in_place(&ledger), "neither is there yet");
+        platform.state.borrow_mut().adapters[0].static_v4 = vec![ours];
+        platform
+            .state
+            .borrow_mut()
+            .files
+            .insert("/etc/resolv.conf".into(), b"ours".to_vec());
+        assert!(in_place(&ledger));
+        platform
+            .state
+            .borrow_mut()
+            .files
+            .insert("/etc/resolv.conf".into(), b"someone else's".to_vec());
+        assert!(!in_place(&ledger));
+        // An adapter that was unplugged is not a disturbed setup.
+        platform.state.borrow_mut().adapters.clear();
+        ledger.records.pop();
+        assert!(in_place(&ledger));
+    }
+
+    #[test]
+    fn enabling_what_already_works_changes_nothing() {
+        let (platform, net) = working_world();
+        let mut state = load_settings(&platform);
+        assert_eq!(
+            run_enable(&platform, &net, &mut state, opts()).0,
+            Outcome::Success
+        );
+        let before = changes(&platform);
+        let (outcome, reporter) = run_enable(&platform, &net, &mut state, opts());
+        assert_eq!(outcome, Outcome::Success);
+        assert!(reporter.has("Enable.AlreadyOn") && !reporter.has("Step.Apply"));
+        assert_eq!(changes(&platform), before);
+
+        // Update always searches again.
+        let update = Options {
+            keep_on_failure: true,
+            ..opts()
+        };
+        let (_, reporter) = run_enable(&platform, &net, &mut state, update);
+        assert!(reporter.has("Step.Apply") && !reporter.has("Enable.AlreadyOn"));
+    }
+
+    #[test]
+    fn enabling_again_repairs_removed_or_broken_settings() {
+        let (platform, net) = working_world();
+        let mut state = load_settings(&platform);
+        run_enable(&platform, &net, &mut state, opts());
+        let rules = platform.state.borrow().nrpt.len();
+        assert!(rules > 0);
+        platform.state.borrow_mut().nrpt.clear();
+        let (outcome, reporter) = run_enable(&platform, &net, &mut state, opts());
+        assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
+        assert!(reporter.has("Enable.Disturbed"));
+        assert_eq!(platform.state.borrow().nrpt.len(), rules);
+
+        let dead = TestNet::default();
+        let (outcome, reporter) = run_enable(&platform, &dead, &mut state, opts());
+        assert_eq!(outcome, Outcome::NoResolver);
+        assert!(reporter.has("Enable.OnButBroken") && reporter.has("Recovery.Done"));
+    }
+
+    #[test]
+    fn ipv6_that_cannot_be_restored_does_not_stop_enable() {
+        let (platform, net) = working_world();
+        let adapter = {
+            let mut s = platform.state.borrow_mut();
+            s.adapters[0].ipv6_enabled = Some(false);
+            s.failing.push("set_ipv6".into());
+            s.adapters[0].clone()
+        };
+        let mut ledger = Ledger::new("PC", "now");
+        let change = Change::Ipv6Off {
+            adapter: adapter.id.clone(),
+            name: adapter.name.clone(),
+        };
+        ledger.begin(change.clone());
+        ledger.confirm(&change.target());
+        save_ledger(&platform, &ledger).unwrap();
+        let mut state = load_settings(&platform);
+        let (outcome, reporter) = run_enable(&platform, &net, &mut state, opts());
+        assert_eq!(outcome, Outcome::WithProblems, "{:?}", reporter.events);
+        assert!(reporter.has("Rollback.Failed") && !reporter.has("Enable.Failed"));
+        assert!(!platform.state.borrow().nrpt.is_empty());
+        // It stays recorded, so the next disable tries again.
+        assert!(
+            load_ledger(&platform)
+                .unwrap()
+                .find(&change.target())
+                .is_some()
+        );
+        let failed = reporter
+            .events
+            .iter()
+            .find(|e| e.key == "Rollback.Failed")
+            .unwrap();
+        let shown = crate::text::format(crate::text::Lang::En, &failed.key, &failed.args);
+        assert!(
+            shown.starts_with(&format!(
+                "Could not restore: IPv6 on adapter \"{}\".",
+                adapter.name
+            )),
+            "{shown}"
+        );
+
+        platform.state.borrow_mut().failing.clear();
+        let (outcome, _) = with(&platform, &net, &mut Unattended::default(), |d| {
+            disable(d, opts())
+        });
+        assert_eq!(outcome, Outcome::Success);
+        assert_eq!(platform.state.borrow().adapters[0].ipv6_enabled, Some(true));
+    }
+
+    #[test]
+    fn a_failed_enable_says_that_it_is_not_on() {
+        let (platform, net) = working_world();
+        platform.state.borrow_mut().failing.push("add_nrpt".into());
+        let mut state = load_settings(&platform);
+        let (outcome, reporter) = run_enable(&platform, &net, &mut state, opts());
+        assert_eq!(outcome, Outcome::Failure);
+        assert!(reporter.has("Enable.Failed"));
+    }
+
+    #[test]
+    fn a_dry_run_disable_does_not_claim_to_have_restored() {
+        let (platform, net) = working_world();
+        let mut state = load_settings(&platform);
+        run_enable(&platform, &net, &mut state, opts());
+        let before = changes(&platform);
+        let dry = Options {
+            dry_run: true,
+            ..opts()
+        };
+        let (_, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            disable(d, dry)
+        });
+        assert!(reporter.has("DryRun.Restore") && reporter.has("DryRun.RestoreDone"));
+        assert!(!reporter.has("Rollback.Done") && !reporter.has("Rollback.Nrpt"));
+        assert!(!reporter.has("Rollback.Policy") && !reporter.has("Rollback.Doh"));
+        assert_eq!(changes(&platform), before);
     }
 
     #[test]

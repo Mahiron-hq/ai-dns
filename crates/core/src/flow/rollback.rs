@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use super::Deps;
 use crate::hosts::HostsFile;
-use crate::ledger::{self, Change, Ledger, RegValue, Undo};
+use crate::ledger::{self, Change, Ledger, Undo};
 use crate::platform::SysError;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -36,6 +36,15 @@ fn list(addresses: &[IpAddr]) -> String {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+/// Says what was restored, or in a dry run what would be.
+fn restored(deps: &mut Deps, dry_run: bool, change: &Change, key: &str, args: &[String]) {
+    if dry_run {
+        deps.note("DryRun.Restore", &[change.what()]);
+    } else {
+        deps.ok(key, args);
     }
 }
 
@@ -72,7 +81,8 @@ fn undo_one(
                     if !dry_run {
                         p.set_static_dns(adapter, before_v4, before_v6)?;
                     }
-                    deps.ok("Rollback.Adapter", &[name.clone(), list(before_v4)]);
+                    let args = [name.clone(), list(before_v4)];
+                    restored(deps, dry_run, change, "Rollback.Adapter", &args);
                 }
                 Undo::ChangedSince => deps.note(
                     "Rollback.AdapterChanged",
@@ -92,7 +102,8 @@ fn undo_one(
                     if !dry_run {
                         p.set_ipv6(adapter, true)?;
                     }
-                    deps.ok("Rollback.Ipv6", std::slice::from_ref(name));
+                    let args = std::slice::from_ref(name);
+                    restored(deps, dry_run, change, "Rollback.Ipv6", args);
                     Ok(Undo::Revert)
                 }
                 _ => Ok(Undo::Nothing),
@@ -114,7 +125,8 @@ fn undo_one(
             if !dry_run {
                 p.remove_nrpt(id)?;
             }
-            deps.ok("Rollback.Nrpt", &[namespaces.join(", ")]);
+            let args = [namespaces.join(", ")];
+            restored(deps, dry_run, change, "Rollback.Nrpt", &args);
             Ok(Undo::Revert)
         }
         Change::Doh { address, template } => {
@@ -129,7 +141,7 @@ fn undo_one(
                     if !dry_run {
                         p.remove_doh(*address)?;
                     }
-                    deps.ok("Rollback.Doh", &[s(address)]);
+                    restored(deps, dry_run, change, "Rollback.Doh", &[s(address)]);
                 }
                 Undo::ChangedSince => deps.note("Rollback.DohChanged", &[s(address)]),
                 Undo::Nothing => {}
@@ -154,13 +166,12 @@ fn undo_one(
                             None => p.remove_policy(key, name)?,
                         }
                     }
-                    deps.ok(
-                        "Rollback.Policy",
-                        &[
-                            path,
-                            before.as_ref().map(RegValue::display).unwrap_or_default(),
-                        ],
-                    );
+                    // Without an earlier value the setting is removed rather than set back.
+                    let (key, value) = match before {
+                        Some(value) => ("Rollback.Policy", value.display()),
+                        None => ("Rollback.PolicyRemoved", String::new()),
+                    };
+                    restored(deps, dry_run, change, key, &[path, value]);
                 }
                 Undo::ChangedSince => deps.note("Rollback.PolicyChanged", &[path]),
                 Undo::Nothing => {}
@@ -187,14 +198,12 @@ fn undo_one(
             if !dry_run {
                 p.write_file(&path, &file.to_bytes())?;
             }
-            deps.ok(
-                if delete_hosts {
-                    "Rollback.HostsDeleted"
-                } else {
-                    "Rollback.Hosts"
-                },
-                &[s(count)],
-            );
+            let key = if delete_hosts {
+                "Rollback.HostsDeleted"
+            } else {
+                "Rollback.Hosts"
+            };
+            restored(deps, dry_run, change, key, &[s(count)]);
             Ok(Undo::Revert)
         }
         Change::File {
@@ -216,7 +225,8 @@ fn undo_one(
                     }
                     summary.resolver_touched |=
                         path == &p.resolver_config_path() || path == "/etc/resolv.conf";
-                    deps.ok("Rollback.File", std::slice::from_ref(path));
+                    let args = std::slice::from_ref(path);
+                    restored(deps, dry_run, change, "Rollback.File", args);
                 }
                 Undo::ChangedSince => deps.note("Rollback.FileChanged", std::slice::from_ref(path)),
                 Undo::Nothing => {}
@@ -259,7 +269,8 @@ pub fn rollback(
             }
             Err(e) => {
                 summary.failed += 1;
-                deps.fail("Rollback.Failed", &[change.target(), e.to_string()]);
+                deps.trace(format!("rollback {}: {e}", change.target()));
+                deps.fail("Rollback.Failed", &[change.what(), e.to_string()]);
             }
         }
     }
@@ -281,7 +292,7 @@ pub fn everything(_: &Change) -> bool {
 mod tests {
     use super::*;
     use crate::flow::tests_support::{TestNet, deps_with};
-    use crate::ledger::sha256_hex;
+    use crate::ledger::{RegValue, sha256_hex};
     use crate::platform::fake::{FakePlatform, State};
     use crate::platform::{DohEntry, NrptRule};
 

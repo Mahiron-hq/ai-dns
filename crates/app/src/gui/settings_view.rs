@@ -78,6 +78,8 @@ pub struct SettingsView {
     import_path: String,
 }
 
+const MODE_WIDTH: f32 = 170.0;
+
 fn mode_label(lang: Lang, mode: Mode) -> String {
     text::get(lang, &format!("Gui.Mode.{}", mode.name()))
 }
@@ -123,6 +125,7 @@ impl SettingsView {
                     ui.label(text::get(lang, &service.name));
                     let mut mode = service.mode;
                     egui::ComboBox::from_id_salt(&service.id)
+                        .width(MODE_WIDTH)
                         .selected_text(mode_label(lang, mode))
                         .show_ui(ui, |ui| {
                             for m in [Mode::Required, Mode::Preferred, Mode::Off] {
@@ -160,17 +163,7 @@ impl SettingsView {
                 .color(RED),
             );
         }
-        ui.separator();
-        let mut changed = false;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            changed |= match self.tab {
-                Tab::Basic => self.basic(ui, lang),
-                Tab::Advanced => self.advanced(ui, lang),
-            };
-        });
-        if changed {
-            self.save();
-        }
+        // Above the settings, where it is seen however long they are.
         match &self.message {
             Some(Note::Saved) => {
                 ui.label(RichText::new(t("Gui.Settings.Saved")).color(GREEN));
@@ -182,6 +175,20 @@ impl SettingsView {
                 ui.label(RichText::new(text).color(RED));
             }
             None => {}
+        }
+        ui.separator();
+        let mut changed = false;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                changed |= match self.tab {
+                    Tab::Basic => self.basic(ui, lang),
+                    Tab::Advanced => self.advanced(ui, lang),
+                };
+            });
+        if changed {
+            self.save();
+            ui.ctx().request_repaint();
         }
         back
     }
@@ -202,7 +209,7 @@ impl SettingsView {
         ui.add_space(12.0);
         ui.heading(t("Gui.Settings.Language"));
         let before = s.language;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut s.language, Language::Auto, t("Gui.Language.Auto"));
             ui.selectable_value(&mut s.language, Language::Ru, "Русский");
             ui.selectable_value(&mut s.language, Language::En, "English");
@@ -221,7 +228,7 @@ impl SettingsView {
         let auto_before = s.auto_check.clone();
         ui.checkbox(&mut s.auto_check.enabled, t("Gui.Settings.AutoCheckOn"));
         ui.add_enabled_ui(s.auto_check.enabled, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(t("Gui.Settings.Every"));
                 for hours in CHECK_INTERVALS {
                     ui.selectable_value(
@@ -271,8 +278,8 @@ impl SettingsView {
         ui.checkbox(&mut s.system.ipv6, t("Gui.Settings.Ipv6"));
         ui.checkbox(&mut s.system.nrpt, t("Gui.Settings.Nrpt"));
         ui.checkbox(&mut s.system.doh, t("Gui.Settings.Doh"));
-        ui.horizontal(|ui| {
-            ui.label(t("Gui.Settings.Hosts"));
+        ui.label(t("Gui.Settings.Hosts"));
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut s.hosts, HostsPolicy::Ask, t("Gui.Settings.HostsAsk"));
             ui.selectable_value(
                 &mut s.hosts,
@@ -298,10 +305,12 @@ impl SettingsView {
         ui.heading(t("Gui.Settings.Domains"));
         let mut remove = None;
         for (i, c) in s.custom_services.iter_mut().enumerate() {
+            // The name gets its own line: it can be longer than the window is wide.
+            ui.label(&c.domain);
             ui.horizontal(|ui| {
-                ui.label(&c.domain);
                 let mut mode = c.mode;
                 egui::ComboBox::from_id_salt(format!("custom-{i}"))
+                    .width(MODE_WIDTH)
                     .selected_text(mode_label(lang, mode))
                     .show_ui(ui, |ui| {
                         for m in [Mode::Required, Mode::Preferred, Mode::Off] {
@@ -397,23 +406,19 @@ impl SettingsView {
             &mut self.message,
             "blocked",
         );
-        ui.horizontal(|ui| {
-            ui.label(t("Gui.Settings.Pinned"));
-            let before = s.pinned_provider.clone();
-            ui.text_edit_singleline(&mut s.pinned_provider);
-            if s.pinned_provider != before
-                && (s.pinned_provider.is_empty()
-                    || aidns_core::catalog::is_provider_id(&s.pinned_provider))
-            {
-                changed = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label(t("Gui.Settings.LogDir"));
-            if ui.text_edit_singleline(&mut s.log_directory).lost_focus() {
-                changed = true;
-            }
-        });
+        ui.label(t("Gui.Settings.Pinned"));
+        let before = s.pinned_provider.clone();
+        ui.text_edit_singleline(&mut s.pinned_provider);
+        if s.pinned_provider != before
+            && (s.pinned_provider.is_empty()
+                || aidns_core::catalog::is_provider_id(&s.pinned_provider))
+        {
+            changed = true;
+        }
+        ui.label(t("Gui.Settings.LogDir"));
+        if ui.text_edit_singleline(&mut s.log_directory).lost_focus() {
+            changed = true;
+        }
         ui.add_space(8.0);
         ui.heading(t("Gui.Settings.Import"));
         ui.label(

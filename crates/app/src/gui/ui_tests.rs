@@ -32,7 +32,7 @@ fn service(id: &str, mode: Mode, ok: bool, uncertain: bool) -> ServiceStatus {
     }
 }
 
-fn status(applied: bool) -> Status {
+pub(super) fn status(applied: bool) -> Status {
     Status {
         applied: applied.then(|| Applied {
             time: "now".into(),
@@ -53,6 +53,7 @@ fn status(applied: bool) -> Status {
         ],
         required_failing: 0,
         legacy: false,
+        in_place: true,
     }
 }
 
@@ -186,7 +187,7 @@ fn a_run_shows_progress_questions_and_the_result() {
     ] {
         send(&mut h, &jobs, done(outcome, Some(status(false))));
         assert!(has(&h, &en("Gui.Card.Off")));
-        click(&mut h, "Gui.Button.Update");
+        click(&mut h, "Gui.Button.Check");
     }
     click(&mut h, "Gui.Button.Check");
 }
@@ -274,6 +275,161 @@ fn settings_open_change_language_and_close() {
         .click();
     settle(&mut h);
     assert_eq!(h.state().screen, Screen::Main);
+}
+
+/// Everything on screen must be inside the narrowest window the user can make.
+fn assert_fits<S>(harness: &Harness<'_, S>, width: f32, screen: &str) {
+    use egui_kittest::kittest::NodeT;
+    let hints: Vec<String> = [Lang::En, Lang::Ru]
+        .into_iter()
+        .flat_map(|lang| {
+            ["Enable", "Disable", "Restore", "Check", "Update"]
+                .map(|name| aidns_core::text::get(lang, &format!("Gui.Hint.{name}")))
+        })
+        .collect();
+    let mut checked = 0;
+    for node in harness.root().children_recursive() {
+        let Some(bounds) = node.accesskit_node().bounding_box() else {
+            continue;
+        };
+        checked += 1;
+        // egui reports centred text as starting at its centre, so only its width can be checked.
+        let centred = node
+            .accesskit_node()
+            .value()
+            .is_some_and(|v| hints.iter().any(|h| h.contains(v.trim())));
+        let (left, right) = if centred {
+            (0.0, bounds.width())
+        } else {
+            (bounds.x0, bounds.x1)
+        };
+        assert!(
+            left >= -0.5 && right <= f64::from(width) + 0.5,
+            "{screen}: {:?} spans {:.0}..{:.0} of {width}",
+            node.accesskit_node()
+                .label()
+                .or(node.accesskit_node().value()),
+            bounds.x0,
+            bounds.x1
+        );
+    }
+    assert!(checked > 3, "{screen}: only {checked} elements");
+}
+
+#[test]
+fn every_screen_fits_the_smallest_window_in_both_languages() {
+    const WIDTH: f32 = super::MIN_SIZE[0];
+    for lang in [Lang::En, Lang::Ru] {
+        let jobs = Jobs::default();
+        let store = MemoryStore::new();
+        {
+            let mut state = store.state.borrow_mut();
+            let s = &mut state.settings;
+            s.auto_check.enabled = true;
+            s.custom_services.push(aidns_core::settings::CustomService {
+                domain: "a-rather-long-name-of-a-site.example.org".into(),
+                mode: Mode::Required,
+            });
+            s.custom_resolvers.push("203.0.113.7".parse().unwrap());
+        }
+        let (j, s) = (jobs.clone(), store.clone());
+        let mut h = Harness::builder()
+            .with_size([WIDTH, 3000.0])
+            .build_eframe(move |cc| {
+                super::apply_style(&cc.egui_ctx);
+                App::with(lang, true, s, starter(j))
+            });
+        let label = |key: &str| aidns_core::text::get(lang, key);
+        let press = |h: &mut Harness<'_, App>, key: &str| {
+            h.query_by_label(&label(key))
+                .unwrap_or_else(|| panic!("{lang:?}: no single {key}"))
+                .click();
+            settle(h);
+        };
+        settle(&mut h);
+        for page in 0..3 {
+            assert_fits(&h, WIDTH, &format!("{lang:?} guide {page}"));
+            if page < 2 {
+                press(&mut h, "Gui.Guide.Next");
+            }
+        }
+        press(&mut h, "Gui.Guide.Later");
+        let long = "a long explanation from the system that has to wrap ".repeat(4);
+        send(
+            &mut h,
+            &jobs,
+            Message::Event(Event {
+                level: Level::Fail,
+                key: "Rollback.Failed".into(),
+                args: vec!["What.Ipv6|Wi-Fi".into(), long.clone()],
+            }),
+        );
+        let mut leftovers = status(false);
+        leftovers.owned_changes = 3;
+        let mut disturbed = status(true);
+        disturbed.in_place = false;
+        let mut legacy = status(false);
+        legacy.legacy = true;
+        for (name, state) in [
+            ("working", status(true)),
+            ("off", status(false)),
+            ("leftovers", leftovers),
+            ("disturbed", disturbed),
+            ("legacy", legacy),
+        ] {
+            press(&mut h, "Gui.Button.Check");
+            send(&mut h, &jobs, done(Outcome::WithProblems, Some(state)));
+            assert_fits(&h, WIDTH, &format!("{lang:?} {name}"));
+        }
+        press(&mut h, "Gui.Details.Show");
+        assert_fits(&h, WIDTH, &format!("{lang:?} details"));
+
+        let (reply, _answers) = std::sync::mpsc::channel();
+        press(&mut h, "Gui.Button.Check");
+        send(
+            &mut h,
+            &jobs,
+            Message::Ask(Question::Required(vec!["claude".into()]), reply),
+        );
+        assert_fits(&h, WIDTH, &format!("{lang:?} question"));
+        press(&mut h, "Gui.Ask.RequiredOptional");
+        send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
+
+        press(&mut h, "Gui.Button.Settings");
+        assert_fits(&h, WIDTH, &format!("{lang:?} basic settings"));
+        press(&mut h, "Gui.Settings.Advanced");
+        assert_fits(&h, WIDTH, &format!("{lang:?} advanced settings"));
+    }
+}
+
+#[test]
+fn the_buttons_follow_the_state_and_are_centred() {
+    let (mut h, jobs, _) = app(false);
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
+    assert!(!has(&h, &en("Gui.Button.Update")), "nothing to pick again");
+    assert!(has(&h, &en("Gui.Hint.Enable")) && has(&h, &en("Gui.Hint.Check")));
+    let centre = |h: &Harness<'_, App>, key: &str| h.get_by_label(&en(key)).rect().center().x;
+    assert!((centre(&h, "Gui.Button.Enable") - 280.0).abs() < 1.0);
+    assert!((centre(&h, "Gui.Button.Check") - 280.0).abs() < 1.0);
+
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(status(true))));
+    assert!((centre(&h, "Gui.Button.Update") - 280.0).abs() < 1.0);
+    click(&mut h, "Gui.Button.Update");
+    assert_eq!(jobs.borrow().last().unwrap().action, Action::Update);
+
+    let mut leftovers = status(false);
+    leftovers.owned_changes = 1;
+    send(&mut h, &jobs, done(Outcome::Success, Some(leftovers)));
+    assert!(has(&h, &en("Gui.Card.Leftovers")));
+    click(&mut h, "Gui.Button.Restore");
+    assert_eq!(jobs.borrow().last().unwrap().action, Action::Disable);
+
+    let mut disturbed = status(true);
+    disturbed.in_place = false;
+    send(&mut h, &jobs, done(Outcome::Success, Some(disturbed)));
+    assert!(has(&h, &en("Gui.Card.Disturbed")));
 }
 
 fn background(

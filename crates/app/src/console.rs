@@ -1,7 +1,6 @@
 //! The command line: arguments, coloured output and questions on the terminal.
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::time::Instant;
 
 use aidns_core::flow::actions::Options;
 use aidns_core::flow::{Event, HostsChoice, Interaction, Level, Outcome, Reporter, RequiredChoice};
@@ -11,6 +10,7 @@ use anstyle::{AnsiColor, Style};
 use clap::{Parser, Subcommand};
 
 use crate::runner::{self, Action};
+use crate::timeline::Shared;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -73,7 +73,7 @@ pub enum Command {
 
 pub struct ConsoleReporter {
     pub lang: Lang,
-    pub started: Instant,
+    pub screen: Shared,
     pub quiet: bool,
 }
 
@@ -85,12 +85,7 @@ impl Reporter for ConsoleReporter {
         let text = text::format(self.lang, &event.key, &event.args);
         let (prefix, color) = match event.level {
             Level::Step => {
-                let style = Style::new().fg_color(Some(AnsiColor::Cyan.into())).bold();
-                let _ = writeln!(
-                    anstream::stdout(),
-                    "\n{style}==> {text}{style:#}  ({:.1} s)",
-                    self.started.elapsed().as_secs_f64()
-                );
+                self.screen.step(&text);
                 return;
             }
             Level::Ok => ("[+]", AnsiColor::Green),
@@ -99,7 +94,8 @@ impl Reporter for ConsoleReporter {
             _ => ("   ", AnsiColor::BrightBlack),
         };
         let style = Style::new().fg_color(Some(color.into()));
-        let _ = writeln!(anstream::stdout(), "  {style}{prefix} {text}{style:#}");
+        self.screen
+            .line(&format!("  {style}{prefix} {text}{style:#}"));
     }
 }
 
@@ -107,6 +103,7 @@ impl Reporter for ConsoleReporter {
 pub struct ConsoleInteraction {
     pub lang: Lang,
     pub interactive: bool,
+    pub screen: Shared,
 }
 
 impl ConsoleInteraction {
@@ -114,6 +111,8 @@ impl ConsoleInteraction {
         if !self.interactive {
             return None;
         }
+        // The clock must not write over the question.
+        self.screen.freeze();
         let mut out = anstream::stdout();
         let _ = writeln!(out, "\n  {}", text::format(self.lang, key, args));
         loop {
@@ -182,12 +181,17 @@ pub fn main(cli: Cli) -> i32 {
     let explicit = cli.language.as_deref().and_then(crate::lang::parse);
     let lang = crate::lang::resolve(explicit, state.settings.language);
     let interactive = !cli.non_interactive && std::io::stdin().is_terminal();
+    let screen = Shared::stdout(lang);
     let mut reporter = ConsoleReporter {
         lang,
-        started: Instant::now(),
+        screen: screen.clone(),
         quiet: false,
     };
-    let mut interaction = ConsoleInteraction { lang, interactive };
+    let mut interaction = ConsoleInteraction {
+        lang,
+        interactive,
+        screen: screen.clone(),
+    };
     let now = aidns_system::unix_now();
     let (action, options) = match cli.command {
         Command::Enable {
@@ -279,6 +283,7 @@ pub fn main(cli: Cli) -> i32 {
         &mut interaction,
         &mut state,
     );
+    screen.freeze();
     if let (Command::Status { json: true }, Some(status)) = (&cli.command, &result.status) {
         let _ = writeln!(
             anstream::stdout(),
@@ -329,9 +334,16 @@ mod tests {
 
     #[test]
     fn unattended_console_answers_safely() {
+        let screen = crate::timeline::tests::Screen::default();
+        let shared = Shared::new(crate::timeline::Timeline::new(
+            Box::new(screen.clone()),
+            Lang::En,
+            false,
+        ));
         let mut i = ConsoleInteraction {
             lang: Lang::En,
             interactive: false,
+            screen: shared.clone(),
         };
         assert_eq!(i.required_failure(&["claude".into()]), RequiredChoice::Exit);
         assert_eq!(i.hosts_entries(&[]), HostsChoice::Keep);
@@ -340,7 +352,7 @@ mod tests {
         assert!(!i.cancelled());
         let mut r = ConsoleReporter {
             lang: Lang::En,
-            started: Instant::now(),
+            screen: shared,
             quiet: false,
         };
         for level in [
@@ -363,5 +375,8 @@ mod tests {
             key: "x".into(),
             args: vec![],
         });
+        let shown = screen.shown().join("\n");
+        assert!(shown.contains("==> ") && shown.contains("[x] "), "{shown}");
+        assert!(!shown.contains(" x\n"), "{shown}");
     }
 }

@@ -1,8 +1,6 @@
 //! The scheduled check: a task that runs at sign-in, on a network change and every few hours,
 //! checks the services and either notifies or repairs.
 
-use std::time::Instant;
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use aidns_core::flow::actions::Options;
@@ -13,6 +11,7 @@ use aidns_core::text::{self, Lang};
 
 use crate::console::ConsoleReporter;
 use crate::runner::{self, Action, Context};
+use crate::timeline::{Shared, Timeline};
 
 pub const TASK_NAME: &str = "AI-DNS\\Check";
 
@@ -212,7 +211,11 @@ pub fn run_check(context: &Context, stop: &AtomicBool, repair_allowed: bool) -> 
     let mut state = runner::settings(context.platform);
     let mut quiet = ConsoleReporter {
         lang: context.lang,
-        started: Instant::now(),
+        screen: Shared::new(Timeline::new(
+            Box::new(std::io::sink()),
+            context.lang,
+            false,
+        )),
         quiet: true,
     };
     let mut answers = Background(stop);

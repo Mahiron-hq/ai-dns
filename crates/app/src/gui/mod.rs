@@ -32,6 +32,9 @@ pub const AMBER: Color32 = Color32::from_rgb(191, 135, 0);
 pub const GREY: Color32 = Color32::from_rgb(110, 118, 129);
 
 pub const ACCENT: Color32 = Color32::from_rgb(31, 111, 235);
+const BUTTON_WIDTH: f32 = 300.0;
+/// The smallest window the user can make; the tests check that every screen fits it.
+const MIN_SIZE: [f32; 2] = [440.0, 480.0];
 
 /// Larger text and roomier controls than the egui defaults, for people who do not use such tools daily.
 pub fn apply_style(ctx: &egui::Context) {
@@ -52,6 +55,13 @@ pub fn apply_style(ctx: &egui::Context) {
         style.spacing.button_padding = egui::vec2(14.0, 8.0);
         style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     });
+}
+
+/// A screen that scrolls when the window is too low for it.
+fn scrolled(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, content);
 }
 
 /// The main action of a screen: filled with the accent colour.
@@ -234,9 +244,19 @@ impl App {
         let (color, title, body) = match &self.status {
             None => (GREY, self.t("Gui.Card.Checking"), String::new()),
             Some(s) if s.legacy => (AMBER, self.t("Gui.Card.Legacy"), self.t("Status.Legacy")),
+            Some(s) if s.applied.is_none() && s.owned_changes > 0 => (
+                AMBER,
+                self.t("Gui.Card.Leftovers"),
+                self.t("Gui.Card.LeftoversHint"),
+            ),
             Some(s) if s.applied.is_none() => {
                 (GREY, self.t("Gui.Card.Off"), self.t("Gui.Card.OffHint"))
             }
+            Some(s) if !s.in_place => (
+                AMBER,
+                self.t("Gui.Card.Disturbed"),
+                self.t("Gui.Card.DisturbedHint"),
+            ),
             Some(s) if s.required_failing > 0 => {
                 let failing: Vec<String> = s
                     .services
@@ -310,57 +330,52 @@ impl App {
     fn main_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.card(ui);
         ui.add_space(16.0);
-        let enabled = self.status.as_ref().is_some_and(|s| s.applied.is_some());
-        let legacy = self.status.as_ref().is_some_and(|s| s.legacy);
+        let status = self.status.as_ref();
+        let enabled = status.is_some_and(|s| s.applied.is_some());
+        let legacy = status.is_some_and(|s| s.legacy);
+        let leftovers = !enabled
+            && !legacy
+            && status.is_some_and(|s| s.applied.is_none() && s.owned_changes > 0);
         let busy = self.job.is_some();
+        let mut chosen = None;
         ui.vertical_centered(|ui| {
-            let label = if enabled {
-                self.t("Gui.Button.Disable")
+            let (label, hint, action) = if enabled {
+                ("Gui.Button.Disable", "Gui.Hint.Disable", Action::Disable)
             } else {
-                self.t("Gui.Button.Enable")
+                ("Gui.Button.Enable", "Gui.Hint.Enable", Action::Enable)
             };
-            if primary(ui, &label, !busy, egui::vec2(280.0, 56.0)) {
-                self.start(
-                    ctx,
-                    if enabled {
-                        Action::Disable
-                    } else {
-                        Action::Enable
-                    },
-                    Options::default(),
-                );
+            let width = ui.available_width().min(BUTTON_WIDTH);
+            if primary(ui, &self.t(label), !busy, egui::vec2(width, 56.0)) {
+                chosen = Some(action);
             }
-            if legacy
-                && ui
-                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.DisableLegacy")))
-                    .clicked()
-            {
-                self.start(ctx, Action::Disable, Options::default());
+            self.hint(ui, hint);
+            let mut others = Vec::new();
+            if legacy {
+                others.push((
+                    "Gui.Button.DisableLegacy",
+                    "Gui.Hint.Disable",
+                    Action::Disable,
+                ));
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space((ui.available_width() - 300.0).max(0.0) / 2.0);
-                if ui
-                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.Check")))
-                    .clicked()
-                {
-                    self.start(ctx, Action::Status, Options::default());
+            if leftovers {
+                others.push(("Gui.Button.Restore", "Gui.Hint.Restore", Action::Disable));
+            }
+            if enabled {
+                others.push(("Gui.Button.Update", "Gui.Hint.Update", Action::Update));
+            }
+            others.push(("Gui.Button.Check", "Gui.Hint.Check", Action::Status));
+            for (label, hint, action) in others {
+                ui.add_space(8.0);
+                let button = egui::Button::new(self.t(label)).min_size(egui::vec2(width, 40.0));
+                if ui.add_enabled(!busy, button).clicked() {
+                    chosen = Some(action);
                 }
-                if ui
-                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.Update")))
-                    .clicked()
-                {
-                    self.start(ctx, Action::Update, Options::default());
-                }
-                if ui
-                    .add_enabled(!busy, egui::Button::new(self.t("Gui.Button.Settings")))
-                    .clicked()
-                {
-                    self.settings = settings_view::SettingsView::load(self.store.clone());
-                    self.screen = Screen::Settings;
-                }
-            });
+                self.hint(ui, hint);
+            }
         });
+        if let Some(action) = chosen {
+            self.start(ctx, action, Options::default());
+        }
         ui.add_space(12.0);
         if busy {
             self.progress(ui);
@@ -405,6 +420,11 @@ impl App {
         if self.show_details {
             self.details(ui);
         }
+    }
+
+    /// One short line under a button that says what it does.
+    fn hint(&self, ui: &mut egui::Ui, key: &str) {
+        ui.label(RichText::new(self.t(key)).small().color(GREY));
     }
 
     fn progress(&mut self, ui: &mut egui::Ui) {
@@ -511,7 +531,7 @@ impl App {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.set_max_width(440.0);
+                ui.set_max_width((ctx.content_rect().width() - 60.0).min(440.0));
                 ui.label(body);
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
@@ -543,7 +563,7 @@ impl App {
             self.settings.service_modes(ui, self.lang, true);
         }
         ui.add_space(20.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if page < 2 {
                 if primary(ui, &self.t("Gui.Guide.Next"), true, egui::vec2(160.0, 44.0)) {
                     self.screen = Screen::Guide(page + 1);
@@ -589,21 +609,35 @@ impl eframe::App for App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("AI-DNS").size(24.0).strong());
                     ui.label(RichText::new(crate::config::VERSION).color(GREY));
-                    if let Some(version) = &self.new_version {
-                        ui.hyperlink_to(
-                            text::format(
-                                self.lang,
-                                "Gui.Update.Available",
-                                std::slice::from_ref(version),
-                            ),
-                            crate::config::RELEASES,
-                        );
+                    if self.screen == Screen::Main {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let button = egui::Button::new(self.t("Gui.Button.Settings"));
+                            if ui.add_enabled(self.job.is_none(), button).clicked() {
+                                self.settings =
+                                    settings_view::SettingsView::load(self.store.clone());
+                                self.screen = Screen::Settings;
+                            }
+                        });
                     }
                 });
+                if let Some(version) = &self.new_version {
+                    ui.hyperlink_to(
+                        text::format(
+                            self.lang,
+                            "Gui.Update.Available",
+                            std::slice::from_ref(version),
+                        ),
+                        crate::config::RELEASES,
+                    );
+                }
                 ui.add_space(6.0);
                 match self.screen {
-                    Screen::Guide(page) => self.guide(ui, ctx, page),
-                    Screen::Main => self.main_screen(ui, ctx),
+                    Screen::Guide(page) => {
+                        scrolled(ui, |ui| self.guide(ui, ctx, page));
+                    }
+                    Screen::Main => {
+                        scrolled(ui, |ui| self.main_screen(ui, ctx));
+                    }
                     Screen::Settings => {
                         let lang_before = self.settings.state.settings.language;
                         if self.settings.show(ui, self.lang) {
@@ -645,7 +679,7 @@ pub fn run_window() -> i32 {
         viewport: egui::ViewportBuilder::default()
             .with_title("AI-DNS")
             .with_inner_size([560.0, 640.0])
-            .with_min_inner_size([440.0, 480.0])
+            .with_min_inner_size(MIN_SIZE)
             .with_icon(icon()),
         ..Default::default()
     };

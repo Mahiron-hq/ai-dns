@@ -157,7 +157,10 @@ pub const TABLE: &[(&str, &str)] = &[
         "\"{0}\": IPv6 switched off so IPv6 answers cannot bypass the smart DNS.",
     ),
     ("Apply.Route", "{0} -> {1}"),
-    ("Apply.RouteFailed", "{0}: {1}"),
+    (
+        "Apply.RouteFailed",
+        "{0}: could not be sent to the smart DNS. The system answered: {1}",
+    ),
     ("Apply.Resolver", "{0}: {1}"),
     ("Apply.Doh", "DNS-over-HTTPS enabled for {0}."),
     (
@@ -168,7 +171,10 @@ pub const TABLE: &[(&str, &str)] = &[
         "Apply.Browsers",
         "Browsers: their own secure DNS is switched off, the system resolver is used.",
     ),
-    ("Apply.PolicyFailed", "{0}: {1}"),
+    (
+        "Apply.PolicyFailed",
+        "Could not change the browser setting {0}. The system answered: {1}",
+    ),
     ("Apply.Hosts", "hosts: {0} entries commented out."),
     (
         "Apply.HostsKept",
@@ -178,7 +184,10 @@ pub const TABLE: &[(&str, &str)] = &[
         "Apply.NrptStale",
         "NRPT is switched off in the settings; {0} AI-DNS rules from an earlier run stay until Disable.",
     ),
-    ("Apply.Failed", "{0}: {1}"),
+    (
+        "Apply.Failed",
+        "Could not change: {0}. The system answered: {1}",
+    ),
     (
         "Apply.Critical",
         "A necessary step failed; what this run changed is being rolled back.",
@@ -284,7 +293,7 @@ pub const TABLE: &[(&str, &str)] = &[
         "Rollback.DohChanged",
         "The DNS-over-HTTPS template for {0} was changed after Enable; left as is.",
     ),
-    ("Rollback.Policy", "{0} restored {1}"),
+    ("Rollback.Policy", "Browser setting restored: {0} {1}"),
     (
         "Rollback.PolicyChanged",
         "{0} was changed after Enable; left as is.",
@@ -299,7 +308,10 @@ pub const TABLE: &[(&str, &str)] = &[
         "Rollback.FileChanged",
         "{0} was changed after Enable; left as is.",
     ),
-    ("Rollback.Failed", "{0}: {1}"),
+    (
+        "Rollback.Failed",
+        "Could not restore: {0}. The system answered: {1}",
+    ),
     (
         "Rollback.ReloadFailed",
         "The resolver did not reload its settings: {0}",
@@ -324,11 +336,11 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Status.Fails", "{0} ({1}): does not work, {2}"),
     (
         "Status.Summary",
-        "Working: {0} of {1}, every required service opens.",
+        "Services open: {0} of {1}, all required ones work.",
     ),
     (
         "Status.SummaryRequired",
-        "Required services that do not work: {0}. Run Enable again.",
+        "Services open: {0} of {1}, not all required ones work. Find a resolver again.",
     ),
     ("Verdict.NoData", "no data"),
     ("Verdict.DnsNoAnswer", "no DNS answer: {0}"),
@@ -492,7 +504,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Gui.Button.Enable", "Turn on"),
     ("Gui.Button.Disable", "Turn off"),
-    ("Gui.Button.Check", "Check"),
+    ("Gui.Button.Check", "Check the sites"),
     ("Gui.Button.Update", "Find again"),
     ("Gui.Button.Settings", "Settings"),
     ("Gui.Button.Stop", "Stop"),
@@ -679,4 +691,84 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Button.DisableLegacy", "Turn AI-DNS 3.x off"),
     ("Gui.Update.Available", "Version {0} is out"),
     ("Gui.Settings.CheckUpdates", "Tell me about new versions"),
+    (
+        "Step.AlreadyOn",
+        "AI-DNS is already on, checking that everything works",
+    ),
+    ("What.Dns", "the DNS servers of adapter \"{0}\""),
+    ("What.Ipv6", "IPv6 on adapter \"{0}\""),
+    ("What.Nrpt", "the redirection of {0}"),
+    ("What.Doh", "DNS-over-HTTPS for {0}"),
+    ("What.Policy", "the browser setting {0}"),
+    ("What.Hosts", "the entries in the hosts file"),
+    ("What.File", "the file {0}"),
+    ("DryRun.Restore", "[dry run] would restore: {0}"),
+    (
+        "DryRun.RestoreDone",
+        "Dry run: {0} changes would be restored. Nothing was changed now.",
+    ),
+    (
+        "Enable.AlreadyOn",
+        "AI-DNS is already on ({0}) and the required services open. Nothing was changed. To pick another resolver or apply new settings, use \"Find again\" (the update command).",
+    ),
+    (
+        "Enable.OnButBroken",
+        "AI-DNS is on, but not all required services open (failing: {0}). Looking for a resolver again.",
+    ),
+    (
+        "Enable.Disturbed",
+        "AI-DNS was on, but some of its settings are gone or were changed. Setting it up again.",
+    ),
+    (
+        "Enable.Failed",
+        "AI-DNS is not on: the changes of this run were undone. The reason is above.",
+    ),
+    ("Status.On", "Result: AI-DNS is ON, resolver {0}."),
+    ("Status.Off", "Result: AI-DNS is OFF."),
+    (
+        "Status.Disturbed",
+        "Result: AI-DNS is on, but some of its settings are gone or were changed. Enable it again.",
+    ),
+    (
+        "Status.LegacyOn",
+        "Result: AI-DNS 4 is not on; the settings of AI-DNS 3.x are in effect.",
+    ),
+    (
+        "Status.Leftovers",
+        "Result: AI-DNS is off, but not everything was restored (changes left: {0}). Run disable again.",
+    ),
+    (
+        "Status.SummaryOff",
+        "Without AI-DNS these services open: {0} of {1}.",
+    ),
+    ("Gui.Card.Leftovers", "Not completely off"),
+    (
+        "Gui.Card.LeftoversHint",
+        "Some settings were not restored. Press \"Restore everything\".",
+    ),
+    ("Gui.Card.Disturbed", "AI-DNS settings were changed"),
+    (
+        "Gui.Card.DisturbedHint",
+        "Some settings are gone or were changed. Press \"Find again\".",
+    ),
+    ("Gui.Button.Restore", "Restore everything"),
+    (
+        "Gui.Hint.Enable",
+        "Finds a working resolver and sets up the computer. Everything can be undone.",
+    ),
+    (
+        "Gui.Hint.Disable",
+        "Brings back the settings you had before.",
+    ),
+    ("Gui.Hint.Restore", "Tries again to restore what was left."),
+    (
+        "Gui.Hint.Check",
+        "Do the services open right now. Changes nothing.",
+    ),
+    (
+        "Gui.Hint.Update",
+        "Looks for another resolver if something stopped opening.",
+    ),
+    ("Gui.Time.Seconds", "{0} s"),
+    ("Rollback.PolicyRemoved", "Browser setting removed: {0}"),
 ];

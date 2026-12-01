@@ -176,36 +176,43 @@ mod tests {
 
     #[test]
     fn every_key_in_the_code_exists() {
-        let sources = [
-            include_str!("../flow/actions.rs"),
-            include_str!("../flow/apply.rs"),
-            include_str!("../flow/catalog.rs"),
-            include_str!("../flow/mod.rs"),
-            include_str!("../flow/rollback.rs"),
-            include_str!("../flow/search.rs"),
-            include_str!("../flow/status.rs"),
+        // Every literal that starts like a key ("Status.", "Gui.", ...) must be one.
+        let prefixes: std::collections::BTreeSet<&str> = keys(Lang::En)
+            .iter()
+            .filter_map(|k| k.split_once('.').map(|(p, _)| p))
+            .collect();
+        let mut pending = vec![
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"),
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../app/src"),
         ];
         let mut missing = Vec::new();
-        for source in sources {
-            for (i, _) in source
-                .match_indices(".say(")
-                .chain(source.match_indices("deps.ok("))
-                .chain(source.match_indices("deps.warn("))
-                .chain(source.match_indices("deps.fail("))
-                .chain(source.match_indices("deps.note("))
-                .chain(source.match_indices("deps.step("))
-                .chain(source.match_indices("deps.detail("))
-            {
-                if let Some(start) = source[i..].find('"') {
-                    let rest = &source[i + start + 1..];
-                    let key = &rest[..rest.find('"').unwrap_or(0)];
-                    missing.extend(
-                        (key.contains('.') && template(Lang::En, key).is_none())
-                            .then(|| key.to_string()),
-                    );
+        let mut seen = 0;
+        while let Some(path) = pending.pop() {
+            if path.is_dir() {
+                if !path.ends_with("text") {
+                    for entry in std::fs::read_dir(&path).unwrap() {
+                        pending.push(entry.unwrap().path());
+                    }
+                }
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            for literal in source.split('"').skip(1) {
+                let key = literal.split('|').next().unwrap_or("");
+                let named = key.split_once('.').is_some_and(|(prefix, rest)| {
+                    prefixes.contains(prefix)
+                        && rest.starts_with(|c: char| c.is_ascii_uppercase())
+                        && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+                });
+                if named {
+                    seen += 1;
+                    if template(Lang::En, key).is_none() {
+                        missing.push(format!("{}: {key}", path.display()));
+                    }
                 }
             }
         }
+        assert!(seen > 150, "only {seen} keys found");
         for reason in [
             "NoData",
             "DnsNoAnswer",
@@ -296,7 +303,7 @@ mod tests {
         );
         assert_eq!(
             format(Lang::Ru, "Status.Works", &args),
-            "ChatGPT (обязательный): работает, регион DE"
+            "ChatGPT (нужен обязательно): работает, регион DE"
         );
         let unreachable = ["Verdict.Unreachable|9.9.9.9|ProbeError.ConnectTimeout|SYN".to_string()];
         assert_eq!(

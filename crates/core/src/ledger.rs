@@ -80,6 +80,19 @@ pub enum Change {
 }
 
 impl Change {
+    /// The change in the user's words, as a text key with its argument.
+    pub fn what(&self) -> String {
+        match self {
+            Change::AdapterDns { name, .. } => format!("What.Dns|{name}"),
+            Change::Ipv6Off { name, .. } => format!("What.Ipv6|{name}"),
+            Change::Nrpt { namespaces, .. } => format!("What.Nrpt|{}", namespaces.join(", ")),
+            Change::Doh { address, .. } => format!("What.Doh|{address}"),
+            Change::Policy { key, name, .. } => format!("What.Policy|{key}\\{name}"),
+            Change::HostsMarked => "What.Hosts".to_string(),
+            Change::File { path, .. } => format!("What.File|{path}"),
+        }
+    }
+
     /// What the record is about; a second change of the same target updates the first record.
     pub fn target(&self) -> String {
         match self {
@@ -576,6 +589,54 @@ pub fn from_legacy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_change_has_words_in_both_languages() {
+        let ip: IpAddr = "9.9.9.9".parse().unwrap();
+        let text = || "x".to_string();
+        let all = [
+            Change::AdapterDns {
+                adapter: text(),
+                name: text(),
+                before_v4: vec![],
+                before_v6: vec![],
+                applied: None,
+            },
+            Change::Ipv6Off {
+                adapter: text(),
+                name: text(),
+            },
+            Change::Nrpt {
+                id: text(),
+                namespaces: vec![text()],
+                servers: vec![],
+            },
+            Change::Doh {
+                address: ip,
+                template: None,
+            },
+            Change::Policy {
+                key: text(),
+                name: text(),
+                before: None,
+                applied: RegValue::DWord(0),
+                created_keys: vec![],
+            },
+            Change::HostsMarked,
+            Change::File {
+                path: text(),
+                before: None,
+                written_sha256: text(),
+            },
+        ];
+        for change in all {
+            for lang in [crate::text::Lang::En, crate::text::Lang::Ru] {
+                let shown =
+                    crate::text::format(lang, "Rollback.Failed", &[change.what(), "reason".into()]);
+                assert!(!shown.contains("What."), "{shown}");
+            }
+        }
+    }
     use serde_json::json;
 
     fn ip(t: &str) -> IpAddr {
