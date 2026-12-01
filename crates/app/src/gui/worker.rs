@@ -148,6 +148,7 @@ pub fn start(action: Action, options: Options, lang: Lang, repaint: Box<dyn Fn()
             platform: platform.as_ref(),
             network: &network,
             lang,
+            schedule: &crate::schedule::apply,
         };
         let result = runner::run(
             action,

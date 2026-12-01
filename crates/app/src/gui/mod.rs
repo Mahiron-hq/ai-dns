@@ -713,6 +713,9 @@ pub fn run_window() -> i32 {
 /// The small window of the scheduled check, with a way to stop it and switch the checks off.
 pub fn run_background_check() -> i32 {
     let platform = aidns_system::current();
+    if !crate::schedule::due(platform.as_ref(), aidns_system::unix_now()) {
+        return 0;
+    }
     let state = runner::settings(platform.as_ref());
     let lang = crate::lang::resolve(None, state.settings.language);
     let options = eframe::NativeOptions {
@@ -740,6 +743,7 @@ pub fn run_background_check() -> i32 {
                                 platform: platform.as_ref(),
                                 network: &network,
                                 lang,
+                                schedule: &|_, _| Ok(()),
                             },
                             &stop,
                             true,

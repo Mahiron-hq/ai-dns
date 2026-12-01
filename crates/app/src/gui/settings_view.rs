@@ -33,14 +33,11 @@ impl Store for SystemStore {
         let platform = aidns_system::current();
         crate::console::prepare(platform.as_ref())?;
         save_settings(platform.as_ref(), state, true).map_err(|e| e.to_string())?;
-        if state.settings.auto_check.enabled {
-            crate::schedule::register(
-                state.settings.auto_check.interval_hours,
-                crate::lang::resolve(None, state.settings.language),
-            )
-        } else {
-            crate::schedule::unregister()
-        }
+        let on = crate::schedule::is_on(platform.as_ref());
+        crate::schedule::apply(
+            crate::schedule::wanted(&state.settings, on),
+            crate::lang::resolve(None, state.settings.language),
+        )
     }
 
     fn report(&self) -> std::io::Result<std::path::PathBuf> {

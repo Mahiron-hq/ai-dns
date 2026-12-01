@@ -81,14 +81,16 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 делается одной большой кнопкой: «Включить» или «Выключить». Карточка сверху показывает, включён
 ли AI-DNS, что работает и через какой сервер, а под каждой кнопкой написано, что она делает.
 «Проверить сайты» ничего не меняет. «Подобрать заново» (видна, пока AI-DNS включён) берёт свежие
-списки и переключается, только если нашёлся рабочий сервер. После включения программа назовёт
-открытые браузеры: их нужно перезапустить, иначе они продолжат держать старые соединения.
+списки и переключается, только если нашёлся рабочий сервер. Перезапускать браузер после
+включения и выключения обычно не нужно: программа сама закрывает старые соединения с AI-сервисами,
+открытую страницу достаточно обновить. Если закрыть соединения не удалось, она попросит перезапустить
+браузер.
 
 Окну нужны права администратора, их запрос появляется один раз при запуске.
 
 **Настройки** разделены на два уровня. В «Основных»: режим каждого сервиса («нужен
-обязательно», «по возможности», «не нужен»), язык, автоматическая проверка и архив для
-поддержки. «Дополнительно»:
+обязательно», «по возможности», «не нужен»), язык, автоматическая проверка (работает, только
+пока AI-DNS включён) и архив для поддержки. «Дополнительно»:
 режим применения, что менять в системе, записи `hosts`, свои домены и серверы, исключённые
 адреса, закреплённый провайдер, папка логов и перенос настроек из 3.x.
 
@@ -167,12 +169,12 @@ AI-DNS не трогает DNS адаптеров и направляет чер
 выключения AI-DNS надпись пропадает. Политику можно не ставить: «Дополнительно» → «Что программе
 разрешено менять».
 
-**Gemini «работает», но после входа пишет, что недоступен.** Веб-версия Gemini проверяет регион
-ещё раз после входа в аккаунт, и снаружи это не проверить. Поэтому Gemini помечается как
-«скорее всего работает», а не «работает».
+**Gemini открывается, но пишет «пока недоступен в вашем регионе» (1060).** Сайт Gemini после
+входа в аккаунт проверяет регион сам: снаружи это не проверить и сменой DNS не исправить. Поэтому
+Gemini помечается как «скорее всего работает», а не «работает».
 
-**После включения сервис всё ещё не открывается.** Перезапустите браузер полностью, включая
-фоновые процессы. Если не помогло, нажмите «Подобрать заново».
+**После включения сервис всё ещё не открывается.** Обновите страницу. Если не помогло,
+перезапустите браузер полностью, включая фоновые процессы, а затем нажмите «Подобрать заново».
 
 **Windows показывает предупреждение SmartScreen.** Файлы пока не подписаны сертификатом. Проверить
 их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
@@ -251,13 +253,14 @@ On the first start a three-step guide asks which services you need and offers to
 After that one big button does the main job: "Turn on" or "Turn off". The card at the top shows
 whether AI-DNS is on, what works and through which server, and a line under each button says what
 it does. "Check the sites" changes nothing. "Find again" (shown while AI-DNS is on) downloads
-fresh lists and switches only if a working server is found. After turning on, the program names the open
-browsers: restart them, or they keep their old connections.
+fresh lists and switches only if a working server is found. A browser restart is usually
+not needed after turning on or off: the program closes the old connections to the AI services
+itself, and reloading an open page is enough. If it cannot close them, it asks for a restart.
 
 The window needs administrator rights and asks for them once, at start.
 
 **Settings** come in two levels. "Basic": the mode of each service (required, preferred, not
-checked), language, scheduled checks and the support archive. "Advanced": apply mode, what to
+checked), language, scheduled checks (they run only while AI-DNS is on) and the support archive. "Advanced": apply mode, what to
 change in the system, `hosts` entries, your own domains and servers, excluded addresses, a pinned
 provider, the log folder and import of 3.x settings.
 
@@ -335,12 +338,12 @@ The old 3.x folder can then be deleted.
 browser's built-in "secure DNS" off; without it the browser would bypass the system DNS. The note
 disappears after AI-DNS is turned off. The policy is optional: "Advanced" → "What AI-DNS may change".
 
-**Gemini "works" but says it is unavailable after signing in.** The Gemini web app checks the
-region again after sign-in, which cannot be checked from outside. Gemini is therefore marked as
-"probably works" rather than "works".
+**Gemini opens but says it is not available in your region yet (1060).** The Gemini site checks
+the region itself after sign-in: this cannot be checked from outside, and a DNS change cannot fix
+it. Gemini is therefore marked as "probably works" rather than "works".
 
-**A service still does not open after turning on.** Restart the browser completely, including its
-background processes. If that does not help, press "Find again".
+**A service still does not open after turning on.** Reload the page. If that does not help, restart
+the browser completely, including its background processes, and then press "Find again".
 
 **Windows shows a SmartScreen warning.** The files are not code-signed yet. Check them with
 `SHA256SUMS.txt` and `gh attestation verify`.

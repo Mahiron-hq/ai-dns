@@ -33,6 +33,8 @@ pub struct TestNet {
     /// check key -> result; anything else cannot connect.
     pub https: RefCell<HashMap<String, HttpsResult>>,
     pub system: RefCell<HashMap<String, Vec<IpAddr>>>,
+    /// What the system resolves to after its next answer, as after a DNS change.
+    pub system_then: RefCell<Option<HashMap<String, Vec<IpAddr>>>>,
     pub intercepted: Cell<bool>,
     pub requests: RefCell<Vec<String>>,
 }
@@ -149,7 +151,7 @@ impl Network for TestNet {
     }
 
     fn system_resolve(&self, names: &[String]) -> Vec<Result<Vec<IpAddr>, String>> {
-        names
+        let answers = names
             .iter()
             .map(|n| {
                 self.system
@@ -158,7 +160,11 @@ impl Network for TestNet {
                     .cloned()
                     .ok_or_else(|| "no answer".to_string())
             })
-            .collect()
+            .collect();
+        if let Some(next) = self.system_then.borrow_mut().take() {
+            *self.system.borrow_mut() = next;
+        }
+        answers
     }
 
     fn dns_intercepted(&self) -> bool {

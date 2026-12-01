@@ -256,6 +256,32 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    fn drop_connections(&self, addresses: &[IpAddr]) -> SysResult<usize> {
+        let mut closed = 0;
+        for address in addresses {
+            let out = run(
+                "ss",
+                &[
+                    "-H",
+                    "-t",
+                    "-K",
+                    "dst",
+                    &address.to_string(),
+                    "dport",
+                    "=",
+                    ":443",
+                ],
+            )?;
+            closed += out.lines().count();
+        }
+        Ok(closed)
+    }
+
+    fn refresh_policies(&self) -> SysResult<()> {
+        // Browsers watch their managed policy folders themselves.
+        Ok(())
+    }
+
     fn reload_resolver(&self) -> SysResult<()> {
         if self.kind == PlatformKind::LinuxResolved {
             run("systemctl", &["restart", "systemd-resolved"]).map(|_| ())

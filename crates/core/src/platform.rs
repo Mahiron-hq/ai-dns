@@ -133,6 +133,10 @@ pub trait Platform {
     fn resolver_config_path(&self) -> String;
 
     fn flush_dns(&self) -> SysResult<()>;
+    /// Closes the open TCP connections to port 443 of these addresses and returns how many.
+    fn drop_connections(&self, addresses: &[IpAddr]) -> SysResult<usize>;
+    /// Tells running programs that the machine policies changed.
+    fn refresh_policies(&self) -> SysResult<()>;
     /// Makes the resolver read its configuration again (Linux); a no-op on Windows.
     fn reload_resolver(&self) -> SysResult<()>;
 
@@ -176,6 +180,7 @@ pub mod fake {
         pub failing: Vec<String>,
         /// Operations called, in order.
         pub calls: Vec<String>,
+        pub dropped: Vec<IpAddr>,
         pub next_id: u32,
         /// Writes to this path succeed this many more times, then fail.
         pub write_budget: Option<(String, usize)>,
@@ -413,6 +418,14 @@ pub mod fake {
             self.call("flush_dns")?;
             self.state.borrow_mut().flushes += 1;
             Ok(())
+        }
+        fn drop_connections(&self, addresses: &[IpAddr]) -> SysResult<usize> {
+            self.call("drop_connections")?;
+            self.state.borrow_mut().dropped.extend_from_slice(addresses);
+            Ok(addresses.len())
+        }
+        fn refresh_policies(&self) -> SysResult<()> {
+            self.call("refresh_policies")
         }
         fn reload_resolver(&self) -> SysResult<()> {
             self.call("reload_resolver")?;

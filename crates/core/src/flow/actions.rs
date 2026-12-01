@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::apply::{Applied2, apply};
+use super::refresh;
 use super::rollback::{everything, rollback};
 use super::search::{SearchError, SearchOptions, search};
 use super::status::check_services;
@@ -64,14 +65,6 @@ fn open_ledger(deps: &mut Deps, read_only: bool) -> Result<Ledger, Outcome> {
             deps.fail("Ledger.Unreadable", &[e.to_string()]);
             Err(Outcome::Failure)
         }
-    }
-}
-
-/// Browsers keep their connections and DNS cache until they are restarted, so name the open ones.
-fn ask_browser_restart(deps: &mut Deps) {
-    let open = crate::environment::running_browsers(&deps.platform.processes().unwrap_or_default());
-    if !open.is_empty() {
-        deps.warn("Common.RestartBrowsers", &[open.join(", ")]);
     }
 }
 
@@ -303,6 +296,11 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
         return Outcome::Success;
     }
 
+    let before = if options.dry_run {
+        Vec::new()
+    } else {
+        refresh::addresses(deps, &found.services)
+    };
     let problems = match apply(deps, &found, &mut ledger, options.dry_run) {
         Applied2::Done { problems } => problems,
         Applied2::Declined => return Outcome::Cancelled,
@@ -311,6 +309,10 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
             return Outcome::Failure;
         }
     };
+    let policies = found.settings.system.browser_policies;
+    if !options.dry_run {
+        refresh::programs(deps, &found.services, &before, policies);
+    }
     deps.step("Step.Verify");
     if options.dry_run {
         deps.note("Verify.DryRun", &[]);
@@ -340,8 +342,7 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
             deps.warn("Verify.Fails", &args);
         }
     }
-    ask_browser_restart(deps);
-    if found.settings.system.browser_policies && deps.platform.capabilities().browser_policies {
+    if policies && deps.platform.capabilities().browser_policies {
         deps.note("Common.ManagedBrowser", &[]);
     }
     if problems == 0 && required_failed == 0 {
@@ -376,6 +377,17 @@ pub fn disable(deps: &mut Deps, options: Options) -> Outcome {
     if ledger.is_empty() {
         deps.ok("Rollback.Nothing", &[]);
     }
+    let services = super::load_settings(deps.platform).settings.service_table();
+    let changes = !ledger.is_empty() && !options.dry_run;
+    let before = if changes {
+        refresh::addresses(deps, &services)
+    } else {
+        Vec::new()
+    };
+    let policies = ledger
+        .records
+        .iter()
+        .any(|r| matches!(r.change, Change::Policy { .. } | Change::File { .. }));
     let summary = rollback(
         deps,
         &mut ledger,
@@ -449,7 +461,9 @@ pub fn disable(deps: &mut Deps, options: Options) -> Outcome {
     if summary.changed_since > 0 {
         deps.note("Rollback.ChangedSinceHint", &[s(summary.changed_since)]);
     }
-    ask_browser_restart(deps);
+    if changes {
+        refresh::programs(deps, &services, &before, policies);
+    }
     if problems == 0 {
         let key = if options.dry_run {
             "DryRun.RestoreDone"
@@ -533,6 +547,83 @@ mod tests {
         (outcome, reporter)
     }
 
+    fn browser(platform: &FakePlatform) {
+        platform
+            .state
+            .borrow_mut()
+            .processes
+            .push(crate::platform::ProcessInfo {
+                name: "msedge.exe".into(),
+                command_line: String::new(),
+            });
+    }
+
+    fn addresses(
+        list: &[(&str, &str)],
+    ) -> std::collections::HashMap<String, Vec<std::net::IpAddr>> {
+        list.iter()
+            .map(|(name, a)| (name.to_string(), vec![a.parse().unwrap()]))
+            .collect()
+    }
+
+    #[test]
+    fn connections_to_the_old_addresses_are_closed_after_a_change() {
+        let (platform, net) = working_world();
+        browser(&platform);
+        // Before: the real addresses. After enabling, ChatGPT moves to the smart DNS.
+        *net.system_then.borrow_mut() = Some(addresses(&[
+            ("chatgpt.com", "9.2.2.2"),
+            ("claude.ai", "9.1.1.2"),
+        ]));
+        let mut state = load_settings(&platform);
+        let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            enable(d, &mut state, opts())
+        });
+        // The new address answers nothing here, so only the closing itself is checked.
+        assert_eq!(outcome, Outcome::WithProblems, "{:?}", reporter.events);
+        assert!(reporter.has("Common.BrowsersRefreshed"));
+        assert_eq!(
+            platform.state.borrow().dropped,
+            vec!["9.1.1.1".parse::<std::net::IpAddr>().unwrap()],
+            "only what changed"
+        );
+        assert!(
+            platform
+                .state
+                .borrow()
+                .calls
+                .contains(&"refresh_policies".to_string())
+        );
+
+        platform.state.borrow_mut().dropped.clear();
+        platform.state.borrow_mut().calls.clear();
+        *net.system_then.borrow_mut() = Some(addresses(&[("chatgpt.com", "9.1.1.1")]));
+        let (_, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            disable(
+                d,
+                Options {
+                    dry_run: true,
+                    ..opts()
+                },
+            )
+        });
+        assert!(platform.state.borrow().dropped.is_empty());
+        assert!(!reporter.has("Common.BrowsersRefreshed"));
+
+        net.resolve("chatgpt.com", &["9.2.2.2"]);
+        *net.system_then.borrow_mut() = Some(addresses(&[("chatgpt.com", "9.1.1.1")]));
+        platform.state.borrow_mut().failing = vec!["drop_connections".into()];
+        let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            disable(d, opts())
+        });
+        assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
+        assert!(reporter.has("Common.RestartBrowsers"), "the fallback");
+        assert!(!reporter.has("Common.BrowsersRefreshed"));
+        let calls = platform.state.borrow().calls.clone();
+        let place = |name: &str| calls.iter().rposition(|c| c == name).unwrap();
+        assert!(place("flush_dns") < place("drop_connections"));
+    }
+
     #[test]
     fn enable_then_disable_restores_everything() {
         let (platform, net) = working_world();
@@ -551,7 +642,8 @@ mod tests {
         });
         assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
         assert!(reporter.has("Verify.Done") && reporter.has("Common.ManagedBrowser"));
-        assert!(reporter.has("Common.RestartBrowsers"));
+        assert!(reporter.has("Common.BrowsersRefreshed"));
+        assert!(!reporter.has("Common.RestartBrowsers"));
         assert!(!platform.state.borrow().nrpt.is_empty());
         let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
             disable(d, opts())

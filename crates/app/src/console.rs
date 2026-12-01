@@ -274,6 +274,7 @@ pub fn main(cli: Cli) -> i32 {
         platform: platform.as_ref(),
         network: &network,
         lang,
+        schedule: &crate::schedule::apply,
     };
     let result = runner::run(
         action,

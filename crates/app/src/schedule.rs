@@ -1,12 +1,13 @@
 //! The scheduled check: a task that runs at sign-in, on a network change and every few hours,
-//! checks the services and either notifies or repairs.
+//! checks the services and either notifies or repairs. It exists only while AI-DNS is on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use aidns_core::flow::actions::Options;
-use aidns_core::flow::{HostsChoice, Interaction, Outcome, RequiredChoice};
+use aidns_core::flow::{HostsChoice, Interaction, Outcome, RequiredChoice, load_ledger};
 use aidns_core::hosts::Entry;
 use aidns_core::platform::Platform;
+use aidns_core::settings::Settings;
 use aidns_core::text::{self, Lang};
 
 use crate::console::ConsoleReporter;
@@ -38,7 +39,7 @@ pub fn task_xml(exe: &str, user: &str, hours: u32, description: &str) -> String 
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <StartWhenAvailable>true</StartWhenAvailable>
+    <StartWhenAvailable>false</StartWhenAvailable>
     <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
     <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
     <Enabled>true</Enabled>
@@ -167,6 +168,51 @@ pub fn unregister() -> Result<(), String> {
     }
 }
 
+/// How the task is changed: Some(hours) creates or replaces it, None removes it.
+pub type Scheduler = dyn Fn(Option<u32>, Lang) -> Result<(), String>;
+
+pub fn apply(every_hours: Option<u32>, lang: Lang) -> Result<(), String> {
+    match every_hours {
+        Some(hours) => register(hours, lang),
+        None => unregister(),
+    }
+}
+
+/// The interval the task should have, or None when there should be no task.
+pub fn wanted(settings: &Settings, on: bool) -> Option<u32> {
+    (on && settings.auto_check.enabled).then_some(settings.auto_check.interval_hours)
+}
+
+pub fn is_on(platform: &dyn Platform) -> bool {
+    load_ledger(platform).is_ok_and(|l| l.applied.is_some())
+}
+
+/// Signing in and connecting to the network start the task within a minute of each other.
+const QUIET_SECONDS: u64 = 300;
+
+/// Whether a scheduled run has something to do: AI-DNS is on and was not checked just now.
+pub fn due(platform: &dyn Platform, now: u64) -> bool {
+    if !is_on(platform) {
+        return false;
+    }
+    let path = platform
+        .data_dir()
+        .join("last-check")
+        .to_string_lossy()
+        .into_owned();
+    let last = platform
+        .read_file(&path)
+        .ok()
+        .flatten()
+        .and_then(|b| String::from_utf8(b).ok()?.trim().parse::<u64>().ok());
+    if last.is_some_and(|last| now.abs_diff(last) < QUIET_SECONDS) {
+        return false;
+    }
+    // Without the time the next run only checks once more than needed.
+    let _ = platform.write_file(&path, now.to_string().as_bytes());
+    true
+}
+
 pub fn notify(title: &str, body: &str) {
     let _ = notify_rust::Notification::new()
         .summary(title)
@@ -268,6 +314,8 @@ pub fn check(platform: &dyn Platform, lang: Lang) -> i32 {
         platform,
         network: &network,
         lang,
+        // The check never changes its own task.
+        schedule: &|_, _| Ok(()),
     };
     let result = run_check(
         &context,
@@ -294,6 +342,42 @@ pub fn report_check(result: CheckResult, lang: Lang) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_task_exists_only_while_on_and_runs_once_per_start() {
+        use aidns_core::platform::fake::{FakePlatform, State};
+
+        let mut settings = Settings::default();
+        assert_eq!(wanted(&settings, true), None);
+        settings.auto_check.enabled = true;
+        assert_eq!(wanted(&settings, false), None);
+        assert_eq!(
+            wanted(&settings, true),
+            Some(settings.auto_check.interval_hours)
+        );
+
+        let platform = FakePlatform::windows(State::default());
+        assert!(!due(&platform, 1000), "off: nothing to check");
+        let mut ledger = aidns_core::ledger::Ledger::new("PC", "now");
+        ledger.applied = Some(aidns_core::ledger::Applied {
+            time: "now".into(),
+            mode: "split".into(),
+            servers: Vec::new(),
+            provider: "x".into(),
+        });
+        ledger.records.push(aidns_core::ledger::Record {
+            change: aidns_core::ledger::Change::HostsMarked,
+            pending: false,
+        });
+        aidns_core::flow::save_ledger(&platform, &ledger).unwrap();
+        assert!(due(&platform, 1000));
+        assert!(!due(&platform, 1060), "sign-in and network start it twice");
+        assert!(due(&platform, 1000 + QUIET_SECONDS));
+        // A task that waited for the computer to start would add one more run.
+        assert!(
+            task_xml("a", "b", 1, "c").contains("<StartWhenAvailable>false</StartWhenAvailable>")
+        );
+    }
 
     #[test]
     fn task_definition_is_escaped_and_complete() {

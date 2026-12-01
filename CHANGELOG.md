@@ -26,11 +26,13 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - Detection of DNS interception on port 53; resolvers are then checked and used over
   DNS-over-HTTPS only.
 - Microsoft Copilot and Grok (not checked by default), GitHub Copilot and Cursor (preferred).
-- Scheduled checks (Task Scheduler or a systemd timer) that show a small window with Stop and a
-  way to switch them off.
+- Scheduled checks (Task Scheduler or a systemd timer) that run only while AI-DNS is on and show
+  a small window with Stop and a way to switch them off.
 - The provider list in `catalog/` is signed with Ed25519, and the signature is checked before a
   downloaded list is used. A stale cache is used for at most 14 days.
-- After a DNS change the open browsers are named, with a request to restart them.
+- After a change the old connections to the AI services are closed and browsers are told to read
+  their policies again, so a restart is usually not needed. If closing fails, the open browsers
+  are named with a request to restart them. On Windows only IPv4 connections can be closed.
 - `status` ends by saying whether AI-DNS is on, off, partly restored or changed by something
   else. `enable` on a system where it is already on and works changes nothing.
 - The command line shows a running clock for the current step.
@@ -47,6 +49,7 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - Gemini is reported as "probably works": its web app checks the region again after sign-in,
   which cannot be checked from outside.
 - DNS-over-HTTPS servers that speak only HTTP/2 are understood.
+- Servers that do not answer are no longer asked about every site, which shortens the search.
 - New exit codes: 4 another run is in progress, 5 interrupted, 6 cancelled.
 
 ### Removed

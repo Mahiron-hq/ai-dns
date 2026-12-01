@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod apply;
 pub mod catalog;
+mod refresh;
 pub mod rollback;
 pub mod search;
 pub mod status;

@@ -72,6 +72,7 @@ pub struct Context<'a> {
     pub platform: &'a dyn Platform,
     pub network: &'a dyn Network,
     pub lang: Lang,
+    pub schedule: &'a crate::schedule::Scheduler,
 }
 
 /// Runs one action. Only runs that change the system, or rehearse it, write a log.
@@ -160,6 +161,16 @@ pub fn run(
             (outcome, Some(result))
         }
     };
+    if writes {
+        let on = crate::schedule::is_on(platform);
+        if let Err(e) = (context.schedule)(crate::schedule::wanted(&state.settings, on), lang) {
+            tee.event(aidns_core::flow::Event {
+                level: Level::Warn,
+                key: "Schedule.Failed".into(),
+                args: vec![e],
+            });
+        }
+    }
     if let Some(p) = &path {
         tee.event(aidns_core::flow::Event {
             level: Level::Note,
@@ -214,16 +225,64 @@ mod tests {
         }
     }
 
+    /// The run lock is machine-wide, so the tests that run actions take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn ctx(platform: &FakePlatform) -> Context<'_> {
         Context {
             platform,
             network: &NoNet,
             lang: Lang::En,
+            schedule: &|_, _| Ok(()),
         }
     }
 
     #[test]
+    fn disable_removes_the_scheduled_check_and_reading_leaves_it() {
+        let _turn = TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        thread_local!(static ASKED: std::cell::RefCell<Vec<Option<u32>>> = Default::default());
+        let dir = tempfile::tempdir().unwrap();
+        let platform = FakePlatform::windows(State::default());
+        let mut state = settings(&platform);
+        state.settings.log_directory = dir.path().to_string_lossy().into_owned();
+        state.settings.auto_check.enabled = true;
+        let context = Context {
+            schedule: &|hours, _| {
+                ASKED.with_borrow_mut(|asked| asked.push(hours));
+                Err("no scheduler".into())
+            },
+            ..ctx(&platform)
+        };
+        let mut reporter = Collector::default();
+        let dry = Options {
+            dry_run: true,
+            ..Options::default()
+        };
+        for (action, options) in [
+            (Action::Status, Options::default()),
+            (Action::Disable, dry),
+            (Action::Disable, Options::default()),
+        ] {
+            run(
+                action,
+                options,
+                &context,
+                &mut reporter,
+                &mut Unattended::default(),
+                &mut state,
+            );
+        }
+        assert_eq!(ASKED.with_borrow(Clone::clone), vec![None]);
+        assert!(reporter.has("Schedule.Failed"));
+    }
+
+    #[test]
     fn runs_actions_with_a_log_only_when_writing() {
+        let _turn = TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         let platform = FakePlatform::windows(State::default());
         let mut state = settings(&platform);

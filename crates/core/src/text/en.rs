@@ -220,6 +220,14 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Enable.TestDone", "Check finished; nothing was changed."),
     (
+        "Common.BrowsersRefreshed",
+        "No browser restart needed: the old connections to the AI services are closed. If an open page still behaves as before, reload it (F5), and if that does not help, restart the browser.",
+    ),
+    (
+        "Schedule.Failed",
+        "Could not set up the automatic check: {0}",
+    ),
+    (
         "Common.RestartBrowsers",
         "Close and reopen {0}: until then they keep the old connections and DNS cache.",
     ),
@@ -375,7 +383,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Verdict.Region", "region {0}"),
     (
         "Verdict.GoogleRegionApiOnly",
-        "the Gemini API accepts this region; the web app checks it again after sign-in",
+        "the Gemini API accepts this region; the Gemini site checks it itself after sign-in, and a DNS change cannot remove its \"not available in your region\" (1060) message",
     ),
     (
         "Verdict.GoogleRegionBlocked",
@@ -500,7 +508,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Card.Through", "Through {0}."),
     (
         "Gui.Card.Uncertain",
-        "Probably working, the service may check the region after sign-in: {0}",
+        "May not work after sign-in: {0}. If the service says it is not available in your region, a DNS change cannot fix that.",
     ),
     ("Gui.Button.Enable", "Turn on"),
     ("Gui.Button.Disable", "Turn off"),
@@ -590,7 +598,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.AutoCheck", "Automatic check"),
     (
         "Gui.Settings.AutoCheckHint",
-        "Checks the services at sign-in, when the network changes and every few hours. A small window shows while it runs; it can be stopped there.",
+        "Runs only while AI-DNS is on: it checks the services at sign-in, when the network changes and every few hours. A small window shows while it runs; it can be stopped there.",
     ),
     ("Gui.Settings.AutoCheckOn", "Check automatically"),
     ("Gui.Settings.Every", "Every"),

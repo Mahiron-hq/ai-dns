@@ -378,6 +378,14 @@ impl Platform for WindowsPlatform {
         powershell::call("flush", json!({})).map(|_| ())
     }
 
+    fn drop_connections(&self, addresses: &[IpAddr]) -> SysResult<usize> {
+        native::drop_connections(addresses, 443)
+    }
+
+    fn refresh_policies(&self) -> SysResult<()> {
+        native::refresh_policies()
+    }
+
     fn reload_resolver(&self) -> SysResult<()> {
         Ok(())
     }
@@ -547,6 +555,28 @@ mod tests {
             .unwrap();
         assert_eq!(set, vec![server]);
         assert_eq!(find().static_v4, before.static_v4);
+    }
+
+    /// Closes a real connection: only this test's own, found by its remote address.
+    #[test]
+    #[ignore = "needs administrator rights and the internet"]
+    fn drops_a_real_connection() {
+        use std::io::{Read, Write};
+        use std::net::{TcpStream, ToSocketAddrs};
+        let address = ("example.com", 443)
+            .to_socket_addrs()
+            .unwrap()
+            .find(std::net::SocketAddr::is_ipv4)
+            .unwrap();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let p = WindowsPlatform::new();
+        assert!(p.drop_connections(&[address.ip()]).unwrap() >= 1);
+        let alive = stream.write_all(b"x").is_ok() && stream.read(&mut [0; 1]).is_ok();
+        assert!(!alive, "the connection is still open");
+        p.refresh_policies().unwrap();
     }
 
     #[test]

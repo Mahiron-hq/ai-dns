@@ -3,15 +3,17 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use aidns_core::platform::{Route, SysError, SysResult};
-use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST,
-    GetAdaptersAddresses, GetIpForwardTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
+    GetAdaptersAddresses, GetIpForwardTable2, GetTcpTable, IP_ADAPTER_ADDRESSES_LH,
+    MIB_IPFORWARD_TABLE2, MIB_TCP_STATE_DELETE_TCB, MIB_TCPROW_LH, MIB_TCPTABLE, SetTcpEntry,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
 };
+use windows_sys::Win32::System::GroupPolicy::RefreshPolicyEx;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
     SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
@@ -220,6 +222,77 @@ pub fn service_running(name: &str) -> bool {
         }
         CloseServiceHandle(manager);
         running
+    }
+}
+
+/// Closes the IPv4 TCP connections to these addresses; Windows has no such call for IPv6.
+pub fn drop_connections(addresses: &[IpAddr], port: u16) -> SysResult<usize> {
+    let wanted: Vec<u32> = addresses
+        .iter()
+        .filter_map(|a| match a {
+            IpAddr::V4(v4) => Some(u32::from_ne_bytes(v4.octets())),
+            IpAddr::V6(_) => None,
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Ok(0);
+    }
+    let mut size = 0u32;
+    let mut buffer: Vec<u32> = Vec::new();
+    let mut code = ERROR_INSUFFICIENT_BUFFER;
+    // The table can grow between the two calls.
+    for _ in 0..5 {
+        buffer.resize((size as usize).div_ceil(4), 0);
+        let table = if buffer.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            buffer.as_mut_ptr().cast::<MIB_TCPTABLE>()
+        };
+        // SAFETY: the buffer holds at least `size` bytes, aligned for the table.
+        code = unsafe { GetTcpTable(table, &mut size, 0) };
+        if code != ERROR_INSUFFICIENT_BUFFER {
+            break;
+        }
+    }
+    if code != NO_ERROR || buffer.is_empty() {
+        return Err(SysError::Failed(format!("GetTcpTable: error {code}")));
+    }
+    // SAFETY: a successful call filled a table with dwNumEntries rows.
+    let rows = unsafe {
+        let table = buffer.as_ptr().cast::<MIB_TCPTABLE>();
+        std::slice::from_raw_parts(
+            (&raw const (*table).table).cast::<MIB_TCPROW_LH>(),
+            (*table).dwNumEntries as usize,
+        )
+    };
+    let mut closed = 0;
+    let mut refused = None;
+    for row in rows {
+        let remote_port = u16::from_be(row.dwRemotePort as u16);
+        if remote_port != port || !wanted.contains(&row.dwRemoteAddr) {
+            continue;
+        }
+        let mut doomed = *row;
+        doomed.Anonymous.dwState = MIB_TCP_STATE_DELETE_TCB as u32;
+        // SAFETY: the row is a copy of one the system returned.
+        match unsafe { SetTcpEntry(&doomed) } {
+            NO_ERROR => closed += 1,
+            code => refused = Some(code),
+        }
+    }
+    match refused {
+        Some(code) if closed == 0 => Err(SysError::Failed(format!("SetTcpEntry: error {code}"))),
+        _ => Ok(closed),
+    }
+}
+
+/// Group Policy notification: browsers read their policies again when it arrives.
+pub fn refresh_policies() -> SysResult<()> {
+    // SAFETY: the call takes no pointers.
+    if unsafe { RefreshPolicyEx(1, 0) } == 0 {
+        Err(SysError::Failed("RefreshPolicyEx failed".into()))
+    } else {
+        Ok(())
     }
 }
 
