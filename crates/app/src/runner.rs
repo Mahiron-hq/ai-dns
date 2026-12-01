@@ -139,10 +139,14 @@ pub fn run(
         bundled_catalog: config::BUNDLED_CATALOG,
         catalog_key: config::CATALOG_KEY,
     };
+    let mut verified = Vec::new();
     let (outcome, status) = match action {
-        Action::Enable => (actions::enable(&mut deps, state, options), None),
+        Action::Enable => (
+            actions::enable_report(&mut deps, state, options, &mut verified),
+            None,
+        ),
         Action::Update => (
-            actions::enable(
+            actions::enable_report(
                 &mut deps,
                 state,
                 Options {
@@ -150,6 +154,7 @@ pub fn run(
                     keep_on_failure: true,
                     ..options
                 },
+                &mut verified,
             ),
             None,
         ),
@@ -165,6 +170,16 @@ pub fn run(
             (outcome, Some(result))
         }
     };
+    // What the action has just seen is shown at once; checking everything again takes as long
+    // as the action itself.
+    let finished = matches!(outcome, Outcome::Success | Outcome::WithProblems);
+    let known = action == Action::Disable || !verified.is_empty();
+    let status = status.or_else(|| {
+        let ledger = load_ledger(platform).ok()?;
+        (writes && finished && known).then(|| status::after_action(platform, &ledger, verified))
+    });
+    // The PowerShell kept for speed is not needed between runs.
+    aidns_system::release();
     if writes {
         let on = crate::schedule::is_on(platform);
         if let Err(e) = (context.schedule)(crate::schedule::wanted(&state.settings, on), lang) {
@@ -243,15 +258,15 @@ mod tests {
         let _turn = TEST_TURN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        thread_local!(static ASKED: std::cell::RefCell<Vec<Option<u32>>> = Default::default());
+        thread_local!(static ASKED: std::cell::RefCell<Vec<crate::schedule::Wanted>> = Default::default());
         let dir = tempfile::tempdir().unwrap();
         let platform = FakePlatform::windows(State::default());
         let mut state = settings(&platform);
         state.settings.log_directory = dir.path().to_string_lossy().into_owned();
         state.settings.auto_check.enabled = true;
         let context = Context {
-            schedule: &|hours, _| {
-                ASKED.with_borrow_mut(|asked| asked.push(hours));
+            schedule: &|wanted, _| {
+                ASKED.with_borrow_mut(|asked| asked.push(wanted));
                 Err("no scheduler".into())
             },
             ..ctx(&platform)
@@ -275,7 +290,11 @@ mod tests {
                 &mut state,
             );
         }
-        assert_eq!(ASKED.with_borrow(Clone::clone), vec![None]);
+        let nothing = crate::schedule::Wanted {
+            timer_hours: None,
+            off_after_restart: false,
+        };
+        assert_eq!(ASKED.with_borrow(Clone::clone), vec![nothing]);
         assert!(reporter.has("Schedule.Failed"));
     }
 
@@ -315,6 +334,8 @@ mod tests {
         );
         assert_eq!(run_disable.outcome, Outcome::Success);
         assert!(run_disable.log.as_ref().is_some_and(|p| p.exists()));
+        let known = run_disable.status.expect("no second check is needed");
+        assert!(known.applied.is_none() && known.services.is_empty());
         let run_enable = run(
             Action::Enable,
             Options {

@@ -159,6 +159,46 @@ pub fn check_services(
     (statuses, context)
 }
 
+/// The state right after an action, without asking the network again: `services` are what the
+/// action itself has just checked.
+pub fn after_action(
+    platform: &dyn crate::platform::Platform,
+    ledger: &Ledger,
+    services: Vec<ServiceStatus>,
+) -> Status {
+    let required_failing = services
+        .iter()
+        .filter(|s| s.mode == Mode::Required && !s.verdict.ok)
+        .count();
+    let owned = ledger.records.len();
+    let legacy = owned == 0 && has_legacy(platform);
+    Status {
+        applied: ledger.applied.clone(),
+        owned_changes: owned,
+        ledger_problem: None,
+        adapters: Vec::new(),
+        routes: Vec::new(),
+        environment: Environment::default(),
+        intercepted: false,
+        services,
+        required_failing,
+        legacy,
+        in_place: true,
+    }
+}
+
+fn has_legacy(platform: &dyn crate::platform::Platform) -> bool {
+    platform.legacy_dir().is_some_and(|dir| {
+        ["backup.json", "state.json"].iter().any(|f| {
+            platform
+                .read_file(&format!("{dir}/{f}"))
+                .ok()
+                .flatten()
+                .is_some()
+        })
+    })
+}
+
 pub fn status(
     deps: &mut Deps,
     settings: &Settings,
@@ -175,16 +215,7 @@ pub fn status(
         ),
         Err(e) => (None, 0, Some(e.to_string()), Vec::new()),
     };
-    let legacy = owned == 0
-        && deps.platform.legacy_dir().is_some_and(|dir| {
-            ["backup.json", "state.json"].iter().any(|f| {
-                deps.platform
-                    .read_file(&format!("{dir}/{f}"))
-                    .ok()
-                    .flatten()
-                    .is_some()
-            })
-        });
+    let legacy = owned == 0 && has_legacy(deps.platform);
     if legacy {
         deps.warn("Status.Legacy", &[]);
     }

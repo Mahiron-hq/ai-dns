@@ -54,6 +54,7 @@ impl Host for SystemHost {
             leftovers: applied.is_none() && ledger.as_ref().is_some_and(|l| !l.is_empty()),
             stamp: applied.map(|a| a.time.clone()).unwrap_or_default(),
             auto_check: state.settings.auto_check.enabled,
+            quit_turns_off: state.settings.quit_turns_off,
             interval_hours: state.settings.auto_check.interval_hours,
             lang: crate::lang::resolve(None, state.settings.language),
         }
@@ -128,15 +129,51 @@ fn change(context: &Context, work: Work, stop: Arc<AtomicBool>) -> Outcome {
         now: aidns_system::unix_now(),
         ..Options::default()
     };
-    runner::run(
-        action,
-        options,
-        context,
-        &mut reporter,
-        &mut answers,
-        &mut state,
-    )
-    .outcome
+    // A window that is closing can hold the run lock for a moment.
+    let mut tries = 20;
+    loop {
+        let outcome = runner::run(
+            action,
+            options,
+            context,
+            &mut reporter,
+            &mut answers,
+            &mut state,
+        )
+        .outcome;
+        tries -= 1;
+        if outcome != Outcome::Busy || tries == 0 {
+            return outcome;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// At the first sign-in after a restart: the icon is not going to run, so AI-DNS must not either.
+pub fn turn_off_after_restart() -> i32 {
+    let platform = aidns_system::current();
+    let state = runner::settings(platform.as_ref());
+    if !state.settings.quit_turns_off || !crate::schedule::is_on(platform.as_ref()) {
+        return 0;
+    }
+    let lang = crate::lang::resolve(None, state.settings.language);
+    let Ok(network) = aidns_probe::LiveNetwork::system() else {
+        return 1;
+    };
+    let context = Context {
+        platform: platform.as_ref(),
+        network: &network,
+        lang,
+        schedule: &crate::schedule::apply,
+    };
+    let outcome = change(&context, Work::Disable, Arc::default());
+    let key = if outcome == Outcome::Success {
+        "Tray.Notice.OffAfterRestart"
+    } else {
+        "Tray.Notice.DisableFailed"
+    };
+    crate::schedule::notify("AI-DNS", &aidns_core::text::get(lang, key));
+    outcome as i32
 }
 
 fn network_signature(platform: &dyn Platform) -> u64 {
@@ -274,11 +311,15 @@ fn run_command(window: HWND, command: Command) {
     let result = with_shell(|shell| {
         let result = shell.tray.command(command);
         shell.refresh(window, false);
-        result
+        (result, shell.tray.is_leaving())
     });
-    let Some((open, notice)) = result else {
+    let Some(((open, notice), leaving)) = result else {
         return;
     };
+    // Quitting means the whole program; a window busy changing the system refuses and stays.
+    if command == Command::Quit && leaving {
+        crate::gui::window::close("AI-DNS");
+    }
     if let Some(notice) = notice {
         Shell::notify(window, &notice);
     }
@@ -559,6 +600,7 @@ mod tests {
                 leftovers: false,
                 stamp: String::new(),
                 auto_check: false,
+                quit_turns_off: false,
                 interval_hours: 1,
                 lang: aidns_core::text::Lang::En,
             }

@@ -5,8 +5,8 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
-    SetForegroundWindow, ShowWindow,
+    FindWindowExW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE,
+    SetForegroundWindow, ShowWindow, WM_CLOSE,
 };
 
 /// The file a process runs, or None when it cannot be asked.
@@ -71,6 +71,15 @@ pub fn bring_to_front(title: &str) -> bool {
     true
 }
 
+/// Asks the open window to close, as its close button does.
+pub fn close(title: &str) -> bool {
+    let Some(window) = find(title) else {
+        return false;
+    };
+    // SAFETY: a stale handle only makes the call fail.
+    unsafe { PostMessageW(window, WM_CLOSE, 0, 0) != 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +92,6 @@ mod tests {
         assert!(!bring_to_front("AI-DNS no such window"));
         // The taskbar's desktop window belongs to Explorer.
         assert!(!bring_to_front("Program Manager"));
+        assert!(!close("Program Manager"));
     }
 }

@@ -6,7 +6,7 @@ use super::apply::{Applied2, apply};
 use super::refresh;
 use super::rollback::{everything, rollback};
 use super::search::{SearchError, SearchOptions, search};
-use super::status::check_services;
+use super::status::{ServiceStatus, check_services};
 use super::{
     Deps, LEDGER, Outcome, SettingsState, StoreError, load_ledger, save_ledger, save_settings,
     set_aside,
@@ -14,7 +14,7 @@ use super::{
 use crate::hosts::HostsFile;
 use crate::ledger::{self, Change, Ledger, Record};
 use crate::platform::MARK;
-use crate::services::Mode;
+use crate::services::{Mode, Service};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Options {
@@ -173,7 +173,12 @@ pub(crate) fn still_in_place(deps: &Deps, ledger: &Ledger) -> bool {
 }
 
 /// Enable on a system where it is already on and works changes nothing; Update picks again.
-fn already_working(deps: &mut Deps, state: &SettingsState, ledger: &Ledger) -> bool {
+fn already_working(
+    deps: &mut Deps,
+    state: &SettingsState,
+    ledger: &Ledger,
+    verified: &mut Vec<ServiceStatus>,
+) -> bool {
     let Some(applied) = ledger.applied.clone() else {
         return false;
     };
@@ -189,12 +194,37 @@ fn already_working(deps: &mut Deps, state: &SettingsState, ledger: &Ledger) -> b
         .filter(|s| s.mode == Mode::Required && !s.verdict.ok)
         .count();
     if broken == 0 {
+        *verified = statuses;
         deps.ok("Enable.AlreadyOn", &[applied.provider]);
         true
     } else {
         deps.warn("Enable.OnButBroken", &[s(broken)]);
         false
     }
+}
+
+/// The system takes a moment to start using new rules.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 3 });
+
+/// The check after applying; what did not open at once gets one more try.
+fn verify(deps: &mut Deps, services: &[Service], intercepted: bool) -> Vec<ServiceStatus> {
+    let (mut statuses, _) = check_services(deps, services, intercepted);
+    let failed: Vec<Service> = services
+        .iter()
+        .filter(|s| statuses.iter().any(|st| st.id == s.id && !st.verdict.ok))
+        .cloned()
+        .collect();
+    if failed.is_empty() {
+        return statuses;
+    }
+    std::thread::sleep(SETTLE);
+    let (again, _) = check_services(deps, &failed, intercepted);
+    for st in &mut statuses {
+        if let Some(better) = again.iter().find(|a| a.id == st.id && a.verdict.ok) {
+            st.clone_from(better);
+        }
+    }
+    statuses
 }
 
 fn search_options(options: &Options) -> SearchOptions {
@@ -208,6 +238,16 @@ fn search_options(options: &Options) -> SearchOptions {
 
 /// Enable: find, apply and verify. Update is the same with fresh lists and `keep_on_failure`.
 pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> Outcome {
+    enable_report(deps, state, options, &mut Vec::new())
+}
+
+/// Enable that also hands over the final check of the services, when it got that far.
+pub fn enable_report(
+    deps: &mut Deps,
+    state: &mut SettingsState,
+    options: Options,
+    verified: &mut Vec<ServiceStatus>,
+) -> Outcome {
     let read_only = options.test_only || options.dry_run;
     if options.test_only {
         deps.warn("Enable.TestOnly", &[]);
@@ -244,7 +284,7 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
         if !adopted
             && !options.dry_run
             && !options.keep_on_failure
-            && already_working(deps, state, &ledger)
+            && already_working(deps, state, &ledger, verified)
         {
             return Outcome::Success;
         }
@@ -322,19 +362,16 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
             Outcome::WithProblems
         };
     }
-    let (statuses, _) = check_services(deps, &found.services, found.intercepted);
+    let statuses = verify(deps, &found.services, found.intercepted);
     let mut required_failed = 0;
     for st in &statuses {
         let args = vec![st.name.clone(), st.verdict.describe()];
         if st.verdict.ok {
-            deps.ok(
-                if st.verdict.uncertain {
-                    "Verify.Uncertain"
-                } else {
-                    "Verify.Works"
-                },
-                &args,
-            );
+            if st.verdict.uncertain {
+                deps.warn("Verify.Uncertain", &args);
+            } else {
+                deps.ok("Verify.Works", &args);
+            }
         } else {
             if st.mode == Mode::Required {
                 required_failed += 1;
@@ -345,6 +382,7 @@ pub fn enable(deps: &mut Deps, state: &mut SettingsState, options: Options) -> O
     if policies && deps.platform.capabilities().browser_policies {
         deps.note("Common.ManagedBrowser", &[]);
     }
+    verified.clone_from(&statuses);
     if problems == 0 && required_failed == 0 {
         deps.ok(
             "Verify.Done",
@@ -622,6 +660,26 @@ mod tests {
         let calls = platform.state.borrow().calls.clone();
         let place = |name: &str| calls.iter().rposition(|c| c == name).unwrap();
         assert!(place("flush_dns") < place("drop_connections"));
+    }
+
+    #[test]
+    fn a_service_that_is_not_ready_at_once_gets_a_second_check() {
+        let (platform, net) = working_world();
+        let mut state = load_settings(&platform);
+        // Silent for the two address lookups around applying and for the first check.
+        net.silent_resolves.set(3);
+        let (_, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            enable(d, &mut state, opts())
+        });
+        assert_eq!(net.silent_resolves.get(), 0);
+        let said = |key: &str, service: &str| {
+            reporter
+                .events
+                .iter()
+                .any(|e| e.key == key && e.args[0] == format!("Service.{service}"))
+        };
+        assert!(said("Verify.Works", "claude"), "{:?}", reporter.events);
+        assert!(!said("Verify.Fails", "claude"));
     }
 
     #[test]

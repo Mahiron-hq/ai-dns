@@ -62,27 +62,44 @@ fn unregister() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// How the timer is changed: Some(hours) creates or replaces it, None removes it.
-pub type Scheduler = dyn Fn(Option<u32>, Lang) -> Result<(), String>;
+/// What the system should run for the current state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wanted {
+    /// The Linux timer of the checks, every this many hours.
+    pub timer_hours: Option<u32>,
+    /// Windows: turn AI-DNS off at the next sign-in, since the program will not be running then.
+    pub off_after_restart: bool,
+}
 
-pub fn apply(every_hours: Option<u32>, _: Lang) -> Result<(), String> {
+/// Changes the system to what is wanted.
+pub type Scheduler = dyn Fn(Wanted, Lang) -> Result<(), String>;
+
+pub fn apply(wanted: Wanted, lang: Lang) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        match every_hours {
+        let _ = lang;
+        match wanted.timer_hours {
             Some(hours) => register(hours),
             None => unregister(),
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
-        let _ = every_hours;
+        crate::autostart::sync_cleanup(wanted.off_after_restart, lang)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (wanted, lang);
         Ok(())
     }
 }
 
-/// The interval the timer should have, or None when there should be none.
-pub fn wanted(settings: &Settings, on: bool) -> Option<u32> {
-    (on && settings.auto_check.enabled).then_some(settings.auto_check.interval_hours)
+pub fn wanted(settings: &Settings, on: bool) -> Wanted {
+    Wanted {
+        timer_hours: (on && settings.auto_check.enabled)
+            .then_some(settings.auto_check.interval_hours),
+        off_after_restart: on && settings.quit_turns_off,
+    }
 }
 
 pub fn is_on(platform: &dyn Platform) -> bool {
@@ -220,20 +237,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_timer_is_wanted_only_while_on() {
+    fn tasks_are_wanted_only_while_on() {
         use aidns_core::platform::fake::{FakePlatform, State};
 
         let mut settings = Settings::default();
-        assert_eq!(wanted(&settings, true), None);
+        assert_eq!(wanted(&settings, true).timer_hours, None);
         settings.auto_check.enabled = true;
-        assert_eq!(wanted(&settings, false), None);
-        assert_eq!(
-            wanted(&settings, true),
-            Some(settings.auto_check.interval_hours)
-        );
+        let off = wanted(&settings, false);
+        assert!(off.timer_hours.is_none() && !off.off_after_restart);
+        let on = wanted(&settings, true);
+        assert_eq!(on.timer_hours, Some(settings.auto_check.interval_hours));
+        assert!(on.off_after_restart);
+        settings.quit_turns_off = false;
+        assert!(!wanted(&settings, true).off_after_restart);
         let platform = FakePlatform::windows(State::default());
         assert!(!is_on(&platform));
-        assert!(cfg!(target_os = "linux") || apply(Some(1), Lang::En).is_ok());
     }
 
     struct Silent;

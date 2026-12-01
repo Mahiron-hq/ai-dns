@@ -22,6 +22,7 @@ pub struct Snapshot {
     /// Differs after every time AI-DNS is applied.
     pub stamp: String,
     pub auto_check: bool,
+    pub quit_turns_off: bool,
     pub interval_hours: u32,
     pub lang: Lang,
 }
@@ -127,6 +128,15 @@ pub enum Item {
 /// A notification: the message in the user's language.
 pub type Notice = String;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    No,
+    /// The run in progress is stopped and must end first.
+    Waiting,
+    TurningOff,
+    Now,
+}
+
 struct Running {
     work: Work,
     asked: bool,
@@ -143,7 +153,7 @@ pub struct Tray<H: Host> {
     network_at: u64,
     running: Option<Running>,
     broken: bool,
-    quitting: bool,
+    leaving: Leaving,
 }
 
 /// How often the files and the network are read, in seconds.
@@ -163,7 +173,7 @@ impl<H: Host> Tray<H> {
             network_at: 0,
             running: None,
             broken: false,
-            quitting: false,
+            leaving: Leaving::No,
         }
     }
 
@@ -178,10 +188,31 @@ impl<H: Host> Tray<H> {
             self.network = self.host.network();
         }
         let due = self.planner.tick(now, &self.snapshot, self.network);
-        if due && self.running.is_none() && !self.quitting {
+        if due && self.idle() {
             self.start(Work::Check { repair: true }, false);
         }
         notice
+    }
+
+    fn idle(&self) -> bool {
+        self.running.is_none() && self.leaving == Leaving::No
+    }
+
+    /// Whether the program is on its way out, so its window should close.
+    pub fn is_leaving(&self) -> bool {
+        self.leaving != Leaving::No
+    }
+
+    /// With nothing left running: turns AI-DNS off first when that is what quitting means.
+    fn leave(&mut self) {
+        self.read();
+        let changed = self.snapshot.on || self.snapshot.leftovers;
+        if self.snapshot.quit_turns_off && changed {
+            self.leaving = Leaving::TurningOff;
+            self.start(Work::Disable, true);
+        } else {
+            self.leaving = Leaving::Now;
+        }
     }
 
     fn read(&mut self) {
@@ -215,6 +246,22 @@ impl<H: Host> Tray<H> {
         };
         let running = self.running.take()?;
         self.read();
+        match self.leaving {
+            Leaving::Waiting => {
+                self.leave();
+                return None;
+            }
+            Leaving::TurningOff => {
+                if done == Done::Action(Outcome::Success) {
+                    self.leaving = Leaving::Now;
+                    return None;
+                }
+                // Leaving now would keep AI-DNS working with nothing to show it.
+                self.leaving = Leaving::No;
+                return Some(self.t("Tray.Notice.QuitFailed"));
+            }
+            Leaving::No | Leaving::Now => {}
+        }
         let was_broken = self.broken;
         let key = match done {
             Done::Check(result) => {
@@ -246,7 +293,7 @@ impl<H: Host> Tray<H> {
 
     /// Returns true when the window should be opened.
     pub fn command(&mut self, command: Command) -> (bool, Option<Notice>) {
-        let idle = self.running.is_none() && !self.quitting;
+        let idle = self.idle();
         match command {
             Command::Open => return (true, None),
             Command::TurnOn if idle => self.start(Work::Enable, true),
@@ -263,11 +310,16 @@ impl<H: Host> Tray<H> {
                     );
                 }
             }
-            Command::Quit => {
+            Command::Quit if self.leaving == Leaving::No => {
                 // A run is stopped properly first: leaving it half done helps nobody.
-                self.quitting = true;
-                self.stop();
+                if self.running.is_some() {
+                    self.leaving = Leaving::Waiting;
+                    self.stop();
+                } else {
+                    self.leave();
+                }
             }
+            Command::Quit => {}
             Command::TurnOn | Command::TurnOff | Command::Check => {}
         }
         (false, None)
@@ -280,7 +332,7 @@ impl<H: Host> Tray<H> {
     }
 
     pub fn should_quit(&self) -> bool {
-        self.quitting && self.running.is_none()
+        self.leaving == Leaving::Now
     }
 
     fn t(&self, key: &str) -> String {
@@ -318,7 +370,7 @@ impl<H: Host> Tray<H> {
     }
 
     pub fn menu(&self) -> Vec<Item> {
-        let idle = self.running.is_none() && !self.quitting;
+        let idle = self.idle();
         let action = |command, key: &str, enabled| Item::Action {
             command,
             label: self.t(key),
@@ -352,12 +404,12 @@ impl<H: Host> Tray<H> {
         items.push(Item::Separator);
         items.push(action(
             Command::Quit,
-            if self.snapshot.on {
-                "Tray.QuitOn"
-            } else {
-                "Tray.Quit"
+            match (self.snapshot.on, self.snapshot.quit_turns_off) {
+                (true, true) => "Tray.QuitAndOff",
+                (true, false) => "Tray.QuitOn",
+                (false, _) => "Tray.Quit",
             },
-            !self.quitting,
+            self.leaving == Leaving::No,
         ));
         items
     }

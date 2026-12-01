@@ -1,20 +1,23 @@
-//! "Start with Windows": a task that puts the icon in the notification area at sign-in with
-//! administrator rights, so no prompt is shown.
+//! Tasks that start the program at sign-in with administrator rights, so no prompt is shown: the
+//! icon for "Start with Windows", and turning AI-DNS off after a restart when the icon will not
+//! be there. Both are allowed only for a copy in Program Files: elsewhere another program could
+//! replace the file and get those rights.
 
 use std::path::{Path, PathBuf};
 
 use aidns_core::text::{self, Lang};
 
 const TASK_NAME: &str = "AI-DNS\\Autostart";
+const CLEANUP_NAME: &str = "AI-DNS\\Cleanup";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Autostart {
     pub on: bool,
-    /// Programs without administrator rights could replace the file the task starts.
-    pub unprotected: bool,
+    /// Only administrators can replace the program's file.
+    pub allowed: bool,
 }
 
-pub fn task_xml(exe: &str, user: &str, description: &str) -> String {
+pub fn task_xml(exe: &str, argument: &str, user: &str, description: &str) -> String {
     let escape = |s: &str| {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -38,7 +41,7 @@ pub fn task_xml(exe: &str, user: &str, description: &str) -> String {
     <Priority>5</Priority>
     <Enabled>true</Enabled>
   </Settings>
-  <Actions Context="Author"><Exec><Command>"{exe}"</Command><Arguments>--tray</Arguments></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>"{exe}"</Command><Arguments>{argument}</Arguments></Exec></Actions>
 </Task>
 "#,
         exe = escape(exe),
@@ -107,37 +110,61 @@ fn delete(name: &str) -> Result<(), String> {
     }
 }
 
+fn allowed() -> bool {
+    std::env::current_exe().is_ok_and(|exe| is_protected(&exe, &program_folders()))
+}
+
 /// None where there is no icon to start (Linux).
 pub fn current() -> Option<Autostart> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let unprotected =
-        std::env::current_exe().map_or(true, |exe| !is_protected(&exe, &program_folders()));
-    Some(Autostart {
+    cfg!(windows).then(|| Autostart {
         on: exists(TASK_NAME),
-        unprotected,
+        allowed: allowed(),
     })
 }
 
-pub fn set(on: bool, lang: Lang) -> Result<(), String> {
-    if !on {
-        return delete(TASK_NAME);
-    }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let user = format!(
+fn user() -> String {
+    format!(
         "{}\\{}",
         std::env::var("USERDOMAIN").unwrap_or_default(),
         std::env::var("USERNAME").unwrap_or_default()
-    );
-    create(
-        TASK_NAME,
-        &task_xml(
-            &exe.to_string_lossy(),
-            &user,
-            &text::get(lang, "Autostart.Description"),
-        ),
     )
+}
+
+/// The window's program beside `exe`: the command line may be the one running, and it knows
+/// neither argument and would show a console.
+fn window_program(exe: &Path) -> PathBuf {
+    exe.with_file_name("AI-DNS.exe")
+}
+
+/// Creates a sign-in task that starts this copy of the program with one argument.
+fn install(name: &str, argument: &str, description: &str, lang: Lang) -> Result<(), String> {
+    if !allowed() {
+        return Err(text::get(lang, "Gui.Autostart.NeedsInstall"));
+    }
+    let exe = window_program(&std::env::current_exe().map_err(|e| e.to_string())?);
+    let description = text::get(lang, description);
+    create(
+        name,
+        &task_xml(&exe.to_string_lossy(), argument, &user(), &description),
+    )
+}
+
+pub fn set(on: bool, lang: Lang) -> Result<(), String> {
+    if on {
+        install(TASK_NAME, "--tray", "Autostart.Description", lang)
+    } else {
+        delete(TASK_NAME)
+    }
+}
+
+/// Keeps the cleanup task only while it has work: AI-DNS is on, is meant to stop with the
+/// program, and the icon does not start by itself.
+pub fn sync_cleanup(wanted: bool, lang: Lang) -> Result<(), String> {
+    if wanted && allowed() && !exists(TASK_NAME) {
+        install(CLEANUP_NAME, "--after-restart", "Autostart.Cleanup", lang)
+    } else {
+        delete(CLEANUP_NAME)
+    }
 }
 
 #[cfg(test)]
@@ -148,6 +175,7 @@ mod tests {
     fn task_definition_is_escaped_and_never_times_out() {
         let xml = task_xml(
             "C:\\Program Files\\AI-DNS\\AI-DNS.exe",
+            "--tray",
             "PC\\Lev & Co",
             "Icon <here>",
         );
@@ -171,6 +199,29 @@ mod tests {
         assert_eq!(current().is_some(), cfg!(windows));
     }
 
+    #[test]
+    fn tasks_always_start_the_window_program() {
+        for running in ["ai-dns-cli.exe", "AI-DNS.exe"] {
+            let exe = Path::new("/Program Files/AI-DNS").join(running);
+            assert_eq!(
+                window_program(&exe),
+                Path::new("/Program Files/AI-DNS/AI-DNS.exe")
+            );
+        }
+    }
+
+    /// A test build lies outside Program Files, like an unpacked archive.
+    #[test]
+    fn a_copy_outside_program_files_gets_no_task() {
+        assert!(!allowed());
+        let refused = install("AI-DNS\\Never", "--tray", "Autostart.Description", Lang::En);
+        assert_eq!(
+            refused,
+            Err(text::get(Lang::En, "Gui.Autostart.NeedsInstall"))
+        );
+        assert!(set(true, Lang::En).is_err());
+    }
+
     /// The real Task Scheduler, with a task of the test's own.
     #[cfg(windows)]
     #[test]
@@ -183,7 +234,8 @@ mod tests {
             std::env::var("USERNAME").unwrap()
         );
         let exe = std::env::current_exe().unwrap();
-        create(name, &task_xml(&exe.to_string_lossy(), &user, "test")).unwrap();
+        let xml = task_xml(&exe.to_string_lossy(), "--tray", &user, "test");
+        create(name, &xml).unwrap();
         let there = exists(name);
         delete(name).unwrap();
         assert!(there && !exists(name));

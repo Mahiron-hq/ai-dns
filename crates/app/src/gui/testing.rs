@@ -117,8 +117,15 @@ pub fn click<S>(harness: &mut Harness<'_, S>, key: &str) {
     settle(harness);
 }
 
+/// Whether the text is on screen, as a label or as the explanation of a row.
 pub fn has<S>(harness: &Harness<'_, S>, label: &str) -> bool {
-    harness.query_by_label_contains(label).is_some()
+    use egui_kittest::kittest::NodeT;
+    harness.query_all_by_label_contains(label).next().is_some()
+        || harness.root().children_recursive().any(|node| {
+            node.accesskit_node()
+                .value()
+                .is_some_and(|v| v.contains(label))
+        })
 }
 
 pub fn settle<S>(harness: &mut Harness<'_, S>) {

@@ -106,7 +106,7 @@ fn the_guide_saves_choices_and_starts() {
 #[test]
 fn a_run_shows_progress_questions_and_the_result() {
     let (mut h, jobs, _) = app(false);
-    assert!(has(&h, &en("Gui.Card.Checking")));
+    assert!(has(&h, &en("Gui.Card.Unknown")));
     click(&mut h, "Gui.Button.Enable");
     send(
         &mut h,
@@ -126,7 +126,8 @@ fn a_run_shows_progress_questions_and_the_result() {
             args: vec!["second".into()],
         }),
     );
-    assert!(has(&h, "first") && has(&h, "second"));
+    assert!(has(&h, "second") && !has(&h, "first"), "the current step");
+    assert!(has(&h, "Step 2 of 7"));
     click(&mut h, "Gui.Button.Stop");
     assert!(jobs.borrow()[0].stop.load(Ordering::Relaxed));
 
@@ -163,7 +164,12 @@ fn a_run_shows_progress_questions_and_the_result() {
 
     send(&mut h, &jobs, done(Outcome::Success, Some(status(true))));
     assert!(has(&h, &en("Gui.Outcome.Problems")) && has(&h, "Warn line"));
-    assert!(has(&h, "Working: ChatGPT") && has(&h, "Example DNS") && has(&h, "Gemini"));
+    assert!(has(&h, &en("Gui.Card.On")) && has(&h, "Example DNS"));
+    assert!(has(&h, &format!("ChatGPT: {}", en("Gui.Service.Opens"))));
+    assert!(
+        has(&h, &format!("Gemini: {}", en("Gui.Service.Uncertain"))),
+        "an unconfirmed service is not shown as working"
+    );
     assert!(!has(&h, "Grok"));
 
     click(&mut h, "Gui.Details.Show");
@@ -188,7 +194,10 @@ fn a_run_shows_progress_questions_and_the_result() {
         assert!(has(&h, &en("Gui.Card.Off")));
         click(&mut h, "Gui.Button.Check");
     }
-    click(&mut h, "Gui.Button.Check");
+    assert!(
+        !has(&h, &en("Gui.Button.Check")),
+        "nothing else starts during a run"
+    );
 }
 
 #[test]
@@ -279,31 +288,14 @@ fn settings_open_change_language_and_close() {
 /// Everything on screen must be inside the narrowest window the user can make.
 fn assert_fits<S>(harness: &Harness<'_, S>, width: f32, screen: &str) {
     use egui_kittest::kittest::NodeT;
-    let hints: Vec<String> = [Lang::En, Lang::Ru]
-        .into_iter()
-        .flat_map(|lang| {
-            ["Enable", "Disable", "Restore", "Check", "Update"]
-                .map(|name| aidns_core::text::get(lang, &format!("Gui.Hint.{name}")))
-        })
-        .collect();
     let mut checked = 0;
     for node in harness.root().children_recursive() {
         let Some(bounds) = node.accesskit_node().bounding_box() else {
             continue;
         };
         checked += 1;
-        // egui reports centred text as starting at its centre, so only its width can be checked.
-        let centred = node
-            .accesskit_node()
-            .value()
-            .is_some_and(|v| hints.iter().any(|h| h.contains(v.trim())));
-        let (left, right) = if centred {
-            (0.0, bounds.width())
-        } else {
-            (bounds.x0, bounds.x1)
-        };
         assert!(
-            left >= -0.5 && right <= f64::from(width) + 0.5,
+            bounds.x0 >= -0.5 && bounds.x1 <= f64::from(width) + 0.5,
             "{screen}: {:?} spans {:.0}..{:.0} of {width}",
             node.accesskit_node()
                 .label()
@@ -332,8 +324,8 @@ fn every_screen_fits_the_smallest_window_in_both_languages() {
             s.custom_resolvers.push("203.0.113.7".parse().unwrap());
         }
         store.autostart.set(Some(crate::autostart::Autostart {
-            on: true,
-            unprotected: true,
+            on: false,
+            allowed: false,
         }));
         let (j, s) = (jobs.clone(), store.clone());
         let mut h = Harness::builder()
@@ -357,6 +349,9 @@ fn every_screen_fits_the_smallest_window_in_both_languages() {
             }
         }
         press(&mut h, "Gui.Guide.Later");
+        assert_fits(&h, WIDTH, &format!("{lang:?} busy"));
+        send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
+        press(&mut h, "Gui.Button.Check");
         let long = "a long explanation from the system that has to wrap ".repeat(4);
         send(
             &mut h,
@@ -380,15 +375,14 @@ fn every_screen_fits_the_smallest_window_in_both_languages() {
             ("disturbed", disturbed),
             ("legacy", legacy),
         ] {
-            press(&mut h, "Gui.Button.Check");
             send(&mut h, &jobs, done(Outcome::WithProblems, Some(state)));
             assert_fits(&h, WIDTH, &format!("{lang:?} {name}"));
+            press(&mut h, "Gui.Button.Check");
         }
         press(&mut h, "Gui.Details.Show");
         assert_fits(&h, WIDTH, &format!("{lang:?} details"));
 
         let (reply, _answers) = std::sync::mpsc::channel();
-        press(&mut h, "Gui.Button.Check");
         send(
             &mut h,
             &jobs,
@@ -406,19 +400,18 @@ fn every_screen_fits_the_smallest_window_in_both_languages() {
 }
 
 #[test]
-fn the_buttons_follow_the_state_and_are_centred() {
+fn the_buttons_follow_the_state() {
     let (mut h, jobs, _) = app(false);
     click(&mut h, "Gui.Button.Check");
     send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
     assert!(!has(&h, &en("Gui.Button.Update")), "nothing to pick again");
-    assert!(has(&h, &en("Gui.Hint.Enable")) && has(&h, &en("Gui.Hint.Check")));
-    let centre = |h: &Harness<'_, App>, key: &str| h.get_by_label(&en(key)).rect().center().x;
-    assert!((centre(&h, "Gui.Button.Enable") - 280.0).abs() < 1.0);
-    assert!((centre(&h, "Gui.Button.Check") - 280.0).abs() < 1.0);
+    assert!(has(&h, &en("Gui.Hint.Enable")) && has(&h, &en("Gui.Services.Off")));
+    let main = h.get_by_label(&en("Gui.Button.Enable")).rect();
+    assert!((main.center().x - 280.0).abs() < 1.0 && main.width() > 400.0);
 
     click(&mut h, "Gui.Button.Check");
     send(&mut h, &jobs, done(Outcome::Success, Some(status(true))));
-    assert!((centre(&h, "Gui.Button.Update") - 280.0).abs() < 1.0);
+    assert!(has(&h, &en("Gui.Services.On")));
     click(&mut h, "Gui.Button.Update");
     assert_eq!(jobs.borrow().last().unwrap().action, Action::Update);
 
@@ -441,17 +434,29 @@ fn start_with_windows_is_one_switch_on_the_main_screen() {
     click(&mut h, "Gui.Button.Check");
     send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
     assert!(!has(&h, &en("Gui.Autostart")), "no icon, no switch");
+    let reopen = |h: &mut Harness<'_, App>| {
+        click(h, "Gui.Button.Settings");
+        click(h, "Gui.Settings.Back");
+    };
 
     store.autostart.set(Some(crate::autostart::Autostart {
         on: false,
-        unprotected: true,
+        allowed: false,
     }));
-    click(&mut h, "Gui.Button.Settings");
-    click(&mut h, "Gui.Settings.Back");
-    assert!(!has(&h, &en("Gui.Autostart.Unprotected")));
+    reopen(&mut h);
+    click(&mut h, "Gui.Autostart");
+    assert!(
+        !store.autostart.get().unwrap().on,
+        "only the installed copy"
+    );
+
+    store.autostart.set(Some(crate::autostart::Autostart {
+        on: false,
+        allowed: true,
+    }));
+    reopen(&mut h);
     click(&mut h, "Gui.Autostart");
     assert!(store.autostart.get().unwrap().on);
-    assert!(has(&h, &en("Gui.Autostart.Unprotected")));
     store.fail.set(true);
     click(&mut h, "Gui.Autostart");
     assert!(has(&h, "disk is full"));

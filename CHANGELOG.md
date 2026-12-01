@@ -27,11 +27,15 @@ Linux version in 4.0 is written from scratch, building on the experience of that
   DNS-over-HTTPS only.
 - Microsoft Copilot and Grok (not checked by default), GitHub Copilot and Cursor (preferred).
 - Windows: an icon next to the clock that shows the state and turns AI-DNS on or off, checks the
-  sites, stops a running action, switches automatic checks off and quits. A "Start with Windows"
-  switch brings it back at sign-in.
+  sites, stops a running action, switches automatic checks off and quits. Quitting closes the
+  window and turns AI-DNS off (a setting can keep it on). A "Start with Windows" switch, for the
+  installed version only, brings the icon back at sign-in; without it AI-DNS is turned off at the
+  first sign-in after a restart.
 - Automatic checks that run only while AI-DNS is on: from the icon on Windows, from a systemd
   timer on Linux. They report a failure with a notification.
-- Settings on one page with large switches; the advanced section is folded.
+- The window follows the light or dark theme of the system and uses its interface font. A list
+  shows every service with a coloured dot and the state in words; shaded edges show that a screen
+  scrolls. Settings are on one page, with a choice of what minimizing does.
 - The provider list in `catalog/` is signed with Ed25519, and the signature is checked before a
   downloaded list is used. A stale cache is used for at most 14 days.
 - After a change the old connections to the AI services are closed and browsers are told to read
@@ -40,6 +44,8 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - `status` ends by saying whether AI-DNS is on, off, partly restored or changed by something
   else. `enable` on a system where it is already on and works changes nothing.
 - The command line shows a running clock for the current step.
+- Windows settings are changed through one PowerShell per run, so turning off takes a second or
+  two instead of a quarter of a minute.
 - Release files are built in CI with a GitHub build attestation and `SHA256SUMS.txt`.
 
 ### Changed

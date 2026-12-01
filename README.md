@@ -77,30 +77,37 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 
 ### Как пользоваться
 
-При первом запуске окно в три шага спросит, какие сервисы нужны, и предложит включить. Главное
-делается одной большой кнопкой: «Включить» или «Выключить». Карточка сверху показывает, включён
-ли AI-DNS, что работает и через какой сервер, а под каждой кнопкой написано, что она делает.
-«Проверить сайты» ничего не меняет. «Подобрать заново» (видна, пока AI-DNS включён) берёт свежие
-списки и переключается, только если нашёлся рабочий сервер. Перезапускать браузер после
-включения и выключения обычно не нужно: программа сама закрывает старые соединения с AI-сервисами,
-открытую страницу достаточно обновить. Если закрыть соединения не удалось, она попросит перезапустить
-браузер.
+При первом запуске окно в три шага спросит, какие сервисы нужны, и предложит включить. Сверху на
+главном экране – состояние и одна большая кнопка: «Включить» или «Выключить». Под ней список
+сервисов: зелёная точка – открывается, жёлтая – проверьте после входа, красная или серая – не
+открывается. Ниже «Проверить сайты» (ничего не меняет) и «Подобрать заново» (видна, пока AI-DNS
+включён): берёт свежие списки и переключается, только если нашёлся рабочий сервер. Перезапускать
+браузер после включения и выключения обычно не нужно: программа сама закрывает старые соединения с
+AI-сервисами, открытую страницу достаточно обновить. Если закрыть соединения не удалось, она
+попросит перезапустить браузер. Окно повторяет светлую или тёмную тему системы.
 
 Окну нужны права администратора, их запрос появляется один раз при запуске.
 
 **Значок возле часов (Windows).** Он появляется при открытии программы и остаётся, когда окно
 закрыто. Цвет точки показывает состояние: зелёная – включён, серая – выключен, красная – что-то
 не так, жёлтая – идёт работа. Щелчок открывает окно, а в меню по правой кнопке можно включить или
-выключить, проверить сайты, остановить начатое, отключить автопроверку и выйти. Выход убирает
-только значок: настройки DNS остаются. Переключатель **«Запускать вместе с Windows»** на главном
-экране возвращает значок при каждом входе в систему без запроса прав. Для автозапуска ставьте
-программу установщиком: из обычной папки он небезопасен, и программа об этом предупредит.
+выключить, проверить сайты, остановить начатое, отключить автопроверку и выйти.
+
+**Выход** из меню закрывает значок и окно и **выключает AI-DNS**: когда программы нет ни возле
+часов, ни на панели задач, она ничего не делает. Это можно отключить настройкой «Выключать AI-DNS
+при выходе», тогда настройки DNS останутся. Если AI-DNS включён, автозапуск выключен, а
+компьютер перезагрузили, AI-DNS выключится при следующем входе в систему (только в установленной
+версии; распакованная из архива копия этого не умеет и предупреждает об этом в настройках).
+
+Переключатель **«Запускать вместе с Windows»** возвращает значок при каждом входе в систему без
+запроса прав. Он доступен только в версии, установленной установщиком: в обычной папке другая
+программа могла бы подменить файл и получить права администратора.
 
 **Настройки** – одна страница: режим каждого сервиса («нужен обязательно», «по возможности»,
-«не нужен»), запуск и проверка, язык и архив для поддержки. Внизу свёрнут раздел
-«Дополнительно»:
-режим применения, что менять в системе, записи `hosts`, свои домены и серверы, исключённые
-адреса, закреплённый провайдер, папка логов и перенос настроек из 3.x.
+«не нужен»), запуск и окно (автозапуск, что делать при сворачивании – оставить на панели задач или
+убрать к часам, выключение при выходе), автопроверка, язык и помощь. Внизу свёрнут раздел
+«Дополнительно»: режим применения, что менять в системе, записи `hosts`, свои домены и серверы,
+исключённые адреса, закреплённый провайдер, папка логов и перенос настроек из 3.x.
 
 **Автопроверка** выключена, пока вы её не включите, и идёт, только пока AI-DNS включён. В Windows
 проверки делает значок возле часов: после запуска, при смене сети и каждые несколько часов. Окна
@@ -275,14 +282,23 @@ The window needs administrator rights and asks for them once, at start.
 the window is closed. The colour of its dot shows the state: green is on, grey is off, red means
 something is wrong, yellow means work in progress. A click opens the window; the right-click menu
 turns AI-DNS on or off, checks the sites, stops a running action, switches automatic checks off
-and quits. Quitting removes only the icon: the DNS settings stay. The **"Start with Windows"**
-switch on the main screen brings the icon back at every sign-in without a rights prompt. Use the
-installer for autostart: from an ordinary folder it is not safe, and the program warns about it.
+and quits.
+
+**Quit** in that menu closes the icon and the window and **turns AI-DNS off**: when the program is
+neither next to the clock nor on the taskbar, it does nothing. The "Turn AI-DNS off when quitting"
+setting changes that, and then the DNS settings stay. If AI-DNS is on, autostart is off and the
+computer is restarted, AI-DNS is turned off at the next sign-in (installed version only; a copy
+unpacked from the archive cannot do this and says so in the settings).
+
+The **"Start with Windows"** switch brings the icon back at every sign-in without a rights prompt.
+It works only in the version put in place by the installer: in an ordinary folder another program
+could replace the file and get administrator rights.
 
 **Settings** are one page: the mode of each service (required, preferred, not checked), start and
-checks, language and the support archive. The "Advanced" section at the bottom is folded: apply mode, what to
-change in the system, `hosts` entries, your own domains and servers, excluded addresses, a pinned
-provider, the log folder and import of 3.x settings.
+window (autostart, whether minimizing keeps the window on the taskbar or hides it next to the
+clock, turning off on quit), automatic checks, language and help. The "Advanced" section at the
+bottom is folded: apply mode, what to change in the system, `hosts` entries, your own domains and
+servers, excluded addresses, a pinned provider, the log folder and import of 3.x settings.
 
 **Automatic checks** are off until you switch them on, and run only while AI-DNS is on. On Windows
 the icon runs them: after it starts, when the network changes and every few hours. No window pops

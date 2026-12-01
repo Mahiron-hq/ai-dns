@@ -73,6 +73,7 @@ Filename: "{app}\AI-DNS.exe"; Description: "{cm:LaunchProgram,AI-DNS}"; Flags: p
 [UninstallRun]
 Filename: "{app}\ai-dns-cli.exe"; Parameters: "disable --non-interactive"; Flags: runhidden waituntilterminated; RunOnceId: "Disable"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""AI-DNS\Autostart"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "Task"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""AI-DNS\Cleanup"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "Cleanup"
 
 [Code]
 procedure StopRunningCopies;

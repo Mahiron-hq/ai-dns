@@ -107,6 +107,10 @@ pub struct Settings {
     pub system: SystemToggles,
     pub auto_check: AutoCheck,
     pub check_updates: bool,
+    /// Quitting the program turns AI-DNS off.
+    pub quit_turns_off: bool,
+    /// Minimizing the window leaves only the icon next to the clock.
+    pub minimize_to_tray: bool,
     pub confirm_changes: bool,
     pub trace: bool,
     pub use_dns_switch: bool,
@@ -129,6 +133,8 @@ impl Default for Settings {
             system: SystemToggles::default(),
             auto_check: AutoCheck::default(),
             check_updates: true,
+            quit_turns_off: true,
+            minimize_to_tray: false,
             confirm_changes: false,
             trace: false,
             use_dns_switch: false,
@@ -361,6 +367,8 @@ pub fn parse(document: &[u8]) -> Result<Loaded, Damage> {
             r.integer(&["autoCheck", "intervalHours"], 6, &CHECK_INTERVALS);
         s.auto_check.repair = r.boolean(&["autoCheck", "repair"], false);
         s.confirm_changes = r.boolean(&["confirmChanges"], false);
+        s.quit_turns_off = r.boolean(&["quitTurnsOff"], true);
+        s.minimize_to_tray = r.boolean(&["minimizeToTray"], false);
         s.trace = r.boolean(&["trace"], false);
         s.use_dns_switch = r.boolean(&["useDnsSwitch"], false);
     }
@@ -469,6 +477,8 @@ pub fn parse(document: &[u8]) -> Result<Loaded, Damage> {
             "system",
             "autoCheck",
             "checkUpdates",
+            "quitTurnsOff",
+            "minimizeToTray",
             "confirmChanges",
             "trace",
             "useDnsSwitch",
@@ -545,6 +555,23 @@ impl Settings {
                 *m = Mode::Off;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn window_choices_are_kept_and_have_defaults() {
+        let defaults = parse(b"{ \"schemaVersion\": 2 }").unwrap();
+        assert!(defaults.settings.quit_turns_off && !defaults.settings.minimize_to_tray);
+        let mut changed = Settings::default();
+        changed.quit_turns_off = false;
+        changed.minimize_to_tray = true;
+        let loaded = parse(&to_document(&changed)).unwrap();
+        assert_eq!(loaded.settings, changed);
+        assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
     }
 }
 

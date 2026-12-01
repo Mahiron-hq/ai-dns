@@ -53,6 +53,9 @@ jobs:
       - name: Manual test script
         shell: powershell
         run: ./tests/manual/Start-TestSession.ps1 -SelfTest
+      - name: Release build x64
+        # The test libraries switch on extra egui features that the program itself does not have.
+        run: cargo build --release --locked -p ai-dns
       - name: Release build ARM64
         run: cargo build --release --locked -p ai-dns --target aarch64-pc-windows-msvc
 

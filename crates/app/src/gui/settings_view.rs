@@ -12,8 +12,8 @@ use aidns_core::settings::{
 use aidns_core::text::{self, Lang};
 use eframe::egui::{self, RichText};
 
-use super::switch::switch;
-use super::{AMBER, GREEN, GREY, RED};
+use super::theme::{palette, strong};
+use super::widgets::{self, Tone};
 use crate::autostart::Autostart;
 
 /// Where the window keeps its settings and writes reports.
@@ -61,8 +61,12 @@ impl Store for SystemStore {
     }
 
     fn set_autostart(&self, on: bool) -> Result<(), String> {
-        let language = self.load().settings.language;
-        crate::autostart::set(on, crate::lang::resolve(None, language))
+        let state = self.load();
+        let lang = crate::lang::resolve(None, state.settings.language);
+        crate::autostart::set(on, lang)?;
+        // With the icon starting by itself there is nothing to clean up after a restart.
+        let running = crate::schedule::is_on(aidns_system::current().as_ref());
+        crate::schedule::apply(crate::schedule::wanted(&state.settings, running), lang)
     }
 
     fn stamp(&self) -> String {
@@ -95,15 +99,15 @@ pub struct SettingsView {
     import_path: String,
 }
 
-const MODE_WIDTH: f32 = 170.0;
+const MODE_WIDTH: f32 = 204.0;
 
-fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(14.0);
-    ui.heading(title);
-}
-
-fn small(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
-    ui.label(RichText::new(text).small().color(color));
+/// The line under the "Start with Windows" switch.
+pub(super) fn autostart_hint(autostart: Autostart) -> &'static str {
+    if autostart.allowed {
+        "Gui.Autostart.Hint"
+    } else {
+        "Gui.Autostart.NeedsInstall"
+    }
 }
 
 fn mode_label(lang: Lang, mode: Mode) -> String {
@@ -144,28 +148,17 @@ impl SettingsView {
             .into_iter()
             .filter(|s| !web_only || s.group == services::Group::Web)
             .collect();
-        egui::Grid::new("services")
-            .num_columns(2)
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                for service in table.iter().filter(|s| s.group != services::Group::Custom) {
-                    ui.label(text::get(lang, &service.name));
-                    let mut mode = service.mode;
-                    egui::ComboBox::from_id_salt(&service.id)
-                        .width(MODE_WIDTH)
-                        .selected_text(mode_label(lang, mode))
-                        .show_ui(ui, |ui| {
-                            for m in [Mode::Required, Mode::Preferred, Mode::Off] {
-                                ui.selectable_value(&mut mode, m, mode_label(lang, m));
-                            }
-                        });
-                    if mode != service.mode {
-                        self.state.settings.set_mode(&service.id, mode);
-                        changed = true;
-                    }
-                    ui.end_row();
-                }
+        for service in table.iter().filter(|s| s.group != services::Group::Custom) {
+            let name = text::get(lang, &service.name);
+            let mut mode = service.mode;
+            widgets::control_row(ui, &name, None, MODE_WIDTH, |ui| {
+                mode_choice(ui, lang, &service.id, &mut mode);
             });
+            if mode != service.mode {
+                self.state.settings.set_mode(&service.id, mode);
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -173,56 +166,57 @@ impl SettingsView {
     pub fn show(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
         let t = |key: &str| text::get(lang, key);
         let mut back = false;
-        ui.horizontal(|ui| {
-            if ui.button(t("Gui.Settings.Back")).clicked() {
-                back = true;
-            }
-            ui.heading(t("Gui.Button.Settings"));
-        });
-        if let Some(damage) = &self.state.damage {
-            ui.label(
-                RichText::new(text::format(
-                    lang,
-                    "Gui.Settings.Damaged",
-                    std::slice::from_ref(damage),
-                ))
-                .color(RED),
-            );
-        }
-        // Above the settings, where it is seen however long they are.
-        match &self.message {
-            Some(Note::Saved) => {
-                ui.label(RichText::new(t("Gui.Settings.Saved")).color(GREEN));
-            }
-            Some(Note::Good(text)) => {
-                ui.label(RichText::new(text).color(GREEN));
-            }
-            Some(Note::Bad(text)) => {
-                ui.label(RichText::new(text).color(RED));
-            }
-            None => {}
-        }
-        ui.separator();
-        let mut changed = false;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                changed |= self.basic(ui, lang);
-                ui.add_space(16.0);
-                ui.separator();
-                let header = egui::CollapsingHeader::new(
-                    RichText::new(t("Gui.Settings.Advanced")).heading(),
-                )
-                .id_salt("advanced")
-                .open(Some(self.show_advanced))
-                .show(ui, |ui| {
-                    ui.add_space(8.0);
-                    changed |= self.advanced(ui, lang);
+        widgets::column(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button(t("Gui.Settings.Back")).clicked() {
+                    back = true;
+                }
+                let font = strong(ui.ctx(), 18.0);
+                ui.label(RichText::new(t("Gui.Button.Settings")).font(font));
+                if self.message == Some(Note::Saved) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let color = palette(ui).ok;
+                        ui.label(RichText::new(t("Gui.Settings.Saved")).small().color(color));
+                    });
+                }
+            });
+            // Above the settings, where it is seen however long they are.
+            if let Some(damage) = &self.state.damage {
+                let text = text::format(lang, "Gui.Settings.Damaged", std::slice::from_ref(damage));
+                widgets::callout(ui, Tone::Bad, |ui| {
+                    ui.label(text);
                 });
-                if header.header_response.clicked() {
+            }
+            match &self.message {
+                Some(Note::Good(text)) => widgets::callout(ui, Tone::Ok, |ui| {
+                    ui.label(text);
+                }),
+                Some(Note::Bad(text)) => widgets::callout(ui, Tone::Bad, |ui| {
+                    ui.label(text);
+                }),
+                Some(Note::Saved) | None => {}
+            }
+        });
+        ui.add_space(4.0);
+        let mut changed = false;
+        widgets::scrolled(ui, |ui| {
+            changed |= self.basic(ui, lang);
+            ui.add_space(12.0);
+            let title = t("Gui.Settings.Advanced");
+            let hint = t(if self.show_advanced {
+                "Gui.Settings.AdvancedHide"
+            } else {
+                "Gui.Settings.AdvancedShow"
+            });
+            widgets::card(ui, |ui| {
+                if widgets::action_row(ui, &title, Some(&hint)).clicked() {
                     self.show_advanced = !self.show_advanced;
                 }
             });
+            if self.show_advanced {
+                changed |= self.advanced(ui, lang);
+            }
+        });
         if changed {
             self.save();
             ui.ctx().request_repaint();
@@ -232,89 +226,138 @@ impl SettingsView {
 
     fn basic(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
         let t = |key: &str| text::get(lang, key);
-        let s = &mut self.state.settings;
         let mut changed = false;
-        ui.heading(t("Gui.Settings.Services"));
-        ui.label(
-            RichText::new(t("Gui.Settings.ServicesHint"))
-                .small()
-                .color(GREY),
-        );
-        let _ = s;
-        changed |= self.service_modes(ui, lang, false);
+        widgets::section(ui, &t("Gui.Settings.Services"));
+        widgets::muted(ui, &t("Gui.Settings.ServicesHint"));
+        widgets::card(ui, |ui| {
+            changed |= self.service_modes(ui, lang, false);
+        });
 
-        section(ui, &t("Gui.Settings.Run"));
+        widgets::section(ui, &t("Gui.Settings.Window"));
+        widgets::card(ui, |ui| changed |= self.window_settings(ui, lang));
+
+        widgets::section(ui, &t("Gui.Settings.AutoCheck"));
+        widgets::card(ui, |ui| changed |= self.check_settings(ui, lang));
+
+        widgets::section(ui, &t("Gui.Settings.General"));
+        widgets::card(ui, |ui| {
+            let s = &mut self.state.settings;
+            ui.label(t("Gui.Settings.Language"));
+            changed |= widgets::segmented(
+                ui,
+                &mut s.language,
+                &[
+                    (Language::Auto, t("Gui.Language.Auto")),
+                    (Language::Ru, "Русский".into()),
+                    (Language::En, "English".into()),
+                ],
+            );
+            widgets::divider(ui);
+            let title = t("Gui.Settings.CheckUpdates");
+            changed |= widgets::switch_row(ui, &mut s.check_updates, &title, None).changed();
+        });
+
+        widgets::section(ui, &t("Gui.Settings.Help"));
+        widgets::card(ui, |ui| {
+            let title = t("Gui.Settings.Report");
+            let hint = t("Gui.Settings.ReportHint");
+            if widgets::action_row(ui, &title, Some(&hint)).clicked() {
+                self.message = Some(match self.store.report() {
+                    Ok(path) => Note::Good(text::format(
+                        lang,
+                        "Report.Written",
+                        &[path.to_string_lossy().into_owned()],
+                    )),
+                    Err(e) => Note::Bad(text::format(lang, "Report.Failed", &[e.to_string()])),
+                });
+            }
+            widgets::divider(ui);
+            ui.hyperlink_to(t("Gui.Settings.Project"), crate::config::REPOSITORY);
+        });
+        changed
+    }
+
+    /// Starting, minimizing and quitting.
+    fn window_settings(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
+        let t = |key: &str| text::get(lang, key);
+        let mut changed = false;
         if let Some(autostart) = self.autostart {
             let mut on = autostart.on;
-            if switch(ui, &mut on, &t("Gui.Autostart")).changed() {
-                if let Err(e) = self.store.set_autostart(on) {
-                    let failed = text::format(lang, "Gui.Autostart.Failed", &[e]);
-                    self.message = Some(Note::Bad(failed));
+            let title = t("Gui.Autostart");
+            let hint = t(autostart_hint(autostart));
+            ui.add_enabled_ui(autostart.allowed || autostart.on, |ui| {
+                if widgets::switch_row(ui, &mut on, &title, Some(&hint)).changed() {
+                    if let Err(e) = self.store.set_autostart(on) {
+                        let failed = text::format(lang, "Gui.Autostart.Failed", &[e]);
+                        self.message = Some(Note::Bad(failed));
+                    }
+                    self.autostart = self.store.autostart();
                 }
-                self.autostart = self.store.autostart();
-            }
-            if autostart.unprotected && autostart.on {
-                small(ui, &t("Gui.Autostart.Unprotected"), AMBER);
-            }
+            });
+            widgets::divider(ui);
+            ui.label(t("Gui.Settings.Minimize"));
+            changed |= widgets::segmented(
+                ui,
+                &mut self.state.settings.minimize_to_tray,
+                &[
+                    (false, t("Gui.Settings.MinimizeTaskbar")),
+                    (true, t("Gui.Settings.MinimizeTray")),
+                ],
+            );
+            widgets::divider(ui);
         }
-        let hint = if self.autostart.is_some() {
+        let s = &mut self.state.settings;
+        let title = t("Gui.Settings.QuitOff");
+        let hint = t("Gui.Settings.QuitOffHint");
+        changed |= widgets::switch_row(ui, &mut s.quit_turns_off, &title, Some(&hint)).changed();
+        if s.quit_turns_off && self.autostart.is_some_and(|a| !a.allowed) {
+            let color = palette(ui).warn;
+            ui.label(
+                RichText::new(t("Gui.Settings.QuitOffPortable"))
+                    .small()
+                    .color(color),
+            );
+        }
+        changed
+    }
+
+    fn check_settings(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
+        let t = |key: &str| text::get(lang, key);
+        let hint = t(if self.autostart.is_some() {
             "Gui.Settings.AutoCheckHint"
         } else {
             "Gui.Settings.AutoCheckHintTimer"
-        };
+        });
         let s = &mut self.state.settings;
-        let auto_before = s.auto_check.clone();
-        switch(
-            ui,
-            &mut s.auto_check.enabled,
-            &t("Gui.Settings.AutoCheckOn"),
-        );
-        small(ui, &t(hint), GREY);
+        let before = s.auto_check.clone();
+        let title = t("Gui.Settings.AutoCheckOn");
+        widgets::switch_row(ui, &mut s.auto_check.enabled, &title, Some(&hint));
         ui.add_enabled_ui(s.auto_check.enabled, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(t("Gui.Settings.Every"));
-                for hours in CHECK_INTERVALS {
-                    ui.selectable_value(
-                        &mut s.auto_check.interval_hours,
-                        hours,
-                        text::format(lang, "Gui.Settings.Hours", &[hours.to_string()]),
-                    );
-                }
-            });
-            switch(ui, &mut s.auto_check.repair, &t("Gui.Settings.Repair"));
+            widgets::divider(ui);
+            ui.label(t("Gui.Settings.Every"));
+            let hours: Vec<(u32, String)> = CHECK_INTERVALS
+                .iter()
+                .map(|h| {
+                    (
+                        *h,
+                        text::format(lang, "Gui.Settings.Hours", &[h.to_string()]),
+                    )
+                })
+                .collect();
+            widgets::segmented(ui, &mut s.auto_check.interval_hours, &hours);
+            widgets::divider(ui);
+            let title = t("Gui.Settings.Repair");
+            let hint = t("Gui.Settings.RepairHint");
+            widgets::switch_row(ui, &mut s.auto_check.repair, &title, Some(&hint));
         });
-        changed |= auto_before != s.auto_check;
-        changed |= switch(ui, &mut s.check_updates, &t("Gui.Settings.CheckUpdates")).changed();
-
-        section(ui, &t("Gui.Settings.Language"));
-        let before = s.language;
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut s.language, Language::Auto, t("Gui.Language.Auto"));
-            ui.selectable_value(&mut s.language, Language::Ru, "Русский");
-            ui.selectable_value(&mut s.language, Language::En, "English");
-        });
-        changed |= before != s.language;
-
-        section(ui, &t("Gui.Settings.Help"));
-        if ui.button(t("Gui.Settings.Report")).clicked() {
-            self.message = Some(match self.store.report() {
-                Ok(path) => Note::Good(text::format(
-                    lang,
-                    "Report.Written",
-                    &[path.to_string_lossy().into_owned()],
-                )),
-                Err(e) => Note::Bad(text::format(lang, "Report.Failed", &[e.to_string()])),
-            });
-        }
-        ui.hyperlink_to(t("Gui.Settings.Project"), crate::config::REPOSITORY);
-        changed
+        before != s.auto_check
     }
 
     fn advanced(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
         let t = |key: &str| text::get(lang, key);
         let mut changed = false;
         let s = &mut self.state.settings;
-        ui.heading(t("Gui.Settings.Mode"));
+        widgets::section(ui, &t("Gui.Settings.Mode"));
         let before = (
             s.mode,
             s.hosts,
@@ -326,15 +369,16 @@ impl SettingsView {
         ui.radio_value(&mut s.mode, ApplyMode::Split, t("Gui.Settings.ModeSplit"));
         ui.radio_value(&mut s.mode, ApplyMode::Full, t("Gui.Settings.ModeFull"));
         ui.add_space(8.0);
-        ui.heading(t("Gui.Settings.System"));
-        switch(
+        widgets::section(ui, &t("Gui.Settings.System"));
+        widgets::switch_row(
             ui,
             &mut s.system.browser_policies,
             &t("Gui.Settings.Browsers"),
+            None,
         );
-        switch(ui, &mut s.system.ipv6, &t("Gui.Settings.Ipv6"));
-        switch(ui, &mut s.system.nrpt, &t("Gui.Settings.Nrpt"));
-        switch(ui, &mut s.system.doh, &t("Gui.Settings.Doh"));
+        widgets::switch_row(ui, &mut s.system.ipv6, &t("Gui.Settings.Ipv6"), None);
+        widgets::switch_row(ui, &mut s.system.nrpt, &t("Gui.Settings.Nrpt"), None);
+        widgets::switch_row(ui, &mut s.system.doh, &t("Gui.Settings.Doh"), None);
         ui.label(t("Gui.Settings.Hosts"));
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut s.hosts, HostsPolicy::Ask, t("Gui.Settings.HostsAsk"));
@@ -345,9 +389,14 @@ impl SettingsView {
             );
             ui.selectable_value(&mut s.hosts, HostsPolicy::Keep, t("Gui.Settings.HostsKeep"));
         });
-        switch(ui, &mut s.confirm_changes, &t("Gui.Settings.Confirm"));
-        switch(ui, &mut s.trace, &t("Gui.Settings.Trace"));
-        switch(ui, &mut s.use_dns_switch, &t("Gui.Settings.DnsSwitch"));
+        widgets::switch_row(ui, &mut s.confirm_changes, &t("Gui.Settings.Confirm"), None);
+        widgets::switch_row(ui, &mut s.trace, &t("Gui.Settings.Trace"), None);
+        widgets::switch_row(
+            ui,
+            &mut s.use_dns_switch,
+            &t("Gui.Settings.DnsSwitch"),
+            None,
+        );
         changed |= before
             != (
                 s.mode,
@@ -359,21 +408,14 @@ impl SettingsView {
             );
 
         ui.add_space(8.0);
-        ui.heading(t("Gui.Settings.Domains"));
+        widgets::section(ui, &t("Gui.Settings.Domains"));
         let mut remove = None;
         for (i, c) in s.custom_services.iter_mut().enumerate() {
             // The name gets its own line: it can be longer than the window is wide.
             ui.label(&c.domain);
             ui.horizontal(|ui| {
                 let mut mode = c.mode;
-                egui::ComboBox::from_id_salt(format!("custom-{i}"))
-                    .width(MODE_WIDTH)
-                    .selected_text(mode_label(lang, mode))
-                    .show_ui(ui, |ui| {
-                        for m in [Mode::Required, Mode::Preferred, Mode::Off] {
-                            ui.selectable_value(&mut mode, m, mode_label(lang, m));
-                        }
-                    });
+                mode_choice(ui, lang, &format!("custom-{i}"), &mut mode);
                 if mode != c.mode {
                     c.mode = mode;
                     changed = true;
@@ -440,11 +482,11 @@ impl SettingsView {
         }
 
         ui.add_space(8.0);
-        ui.heading(t("Gui.Settings.Resolvers"));
+        widgets::section(ui, &t("Gui.Settings.Resolvers"));
         ui.label(
             RichText::new(t("Gui.Settings.ResolversHint"))
                 .small()
-                .color(GREY),
+                .color(palette(ui).muted),
         );
         changed |= address_list(
             ui,
@@ -454,7 +496,7 @@ impl SettingsView {
             &mut self.message,
             "own",
         );
-        ui.heading(t("Gui.Settings.Blocked"));
+        widgets::section(ui, &t("Gui.Settings.Blocked"));
         changed |= address_list(
             ui,
             lang,
@@ -477,11 +519,11 @@ impl SettingsView {
             changed = true;
         }
         ui.add_space(8.0);
-        ui.heading(t("Gui.Settings.Import"));
+        widgets::section(ui, &t("Gui.Settings.Import"));
         ui.label(
             RichText::new(t("Gui.Settings.ImportHint"))
                 .small()
-                .color(GREY),
+                .color(palette(ui).muted),
         );
         ui.horizontal_wrapped(|ui| {
             ui.text_edit_singleline(&mut self.import_path);
@@ -507,6 +549,17 @@ impl SettingsView {
         });
         changed
     }
+}
+
+fn mode_choice(ui: &mut egui::Ui, lang: Lang, id: &str, mode: &mut Mode) {
+    egui::ComboBox::from_id_salt(id)
+        .width(MODE_WIDTH - 8.0)
+        .selected_text(mode_label(lang, *mode))
+        .show_ui(ui, |ui| {
+            for m in [Mode::Required, Mode::Preferred, Mode::Off] {
+                ui.selectable_value(mode, m, mode_label(lang, m));
+            }
+        });
 }
 
 fn address_list(
@@ -641,18 +694,34 @@ mod tests {
         let store = MemoryStore::new();
         store.autostart.set(Some(Autostart {
             on: false,
-            unprotected: true,
+            allowed: true,
         }));
         let mut h = view(store.clone(), false);
         assert!(has(&h, &en("Gui.Settings.AutoCheckHint")));
         click(&mut h, "Gui.Autostart");
         assert!(store.autostart.get().unwrap().on);
-        assert!(has(&h, &en("Gui.Autostart.Unprotected")));
+        assert!(!has(&h, &en("Gui.Settings.QuitOffPortable")));
         store.fail.set(true);
         click(&mut h, "Gui.Autostart");
         assert!(store.autostart.get().unwrap().on, "nothing changed");
         assert!(has(&h, "disk is full"));
         assert_eq!(store.saves.get(), 0, "not a setting of AI-DNS");
+        store.fail.set(false);
+        click(&mut h, "Gui.Settings.MinimizeTray");
+        assert!(store.state.borrow().settings.minimize_to_tray);
+        click(&mut h, "Gui.Settings.QuitOff");
+        assert!(!store.state.borrow().settings.quit_turns_off);
+
+        // A copy outside Program Files cannot start with Windows.
+        let portable = MemoryStore::new();
+        portable.autostart.set(Some(Autostart {
+            on: false,
+            allowed: false,
+        }));
+        let mut h = view(portable.clone(), false);
+        click(&mut h, "Gui.Autostart");
+        assert!(!portable.autostart.get().unwrap().on);
+        assert!(has(&h, &en("Gui.Settings.QuitOffPortable")));
 
         let h = view(MemoryStore::new(), false);
         assert!(!has(&h, &en("Gui.Autostart")), "Linux has no icon");

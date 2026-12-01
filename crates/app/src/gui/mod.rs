@@ -1,13 +1,16 @@
-//! The window: one status card, one big button, settings in two levels and a first-run guide.
+//! The window: the state with one big button, the services, settings on one page and a
+//! first-run guide.
 
+mod main_view;
 pub mod settings_view;
-pub mod switch;
 #[cfg(test)]
 mod testing;
+mod theme;
 #[cfg(test)]
 mod ui_tests;
+mod widgets;
 #[cfg(windows)]
-mod window;
+pub(crate) mod window;
 pub mod worker;
 
 use std::time::Duration;
@@ -16,7 +19,7 @@ use aidns_core::flow::actions::Options;
 use aidns_core::flow::status::Status;
 use aidns_core::flow::{Event, Level, Outcome};
 use aidns_core::text::{self, Lang};
-use eframe::egui::{self, Align2, Color32, RichText};
+use eframe::egui::{self, Align2, RichText};
 
 use crate::autostart::Autostart;
 
@@ -31,56 +34,35 @@ fn system_starter() -> Starter {
     Box::new(worker::start)
 }
 
-pub const GREEN: Color32 = Color32::from_rgb(46, 160, 67);
-pub const RED: Color32 = Color32::from_rgb(207, 34, 46);
-pub const AMBER: Color32 = Color32::from_rgb(191, 135, 0);
-pub const GREY: Color32 = Color32::from_rgb(110, 118, 129);
-
-pub const ACCENT: Color32 = Color32::from_rgb(31, 111, 235);
-const BUTTON_WIDTH: f32 = 300.0;
 /// The smallest window the user can make; the tests check that every screen fits it.
 const MIN_SIZE: [f32; 2] = [440.0, 480.0];
 
-/// Larger text and roomier controls than the egui defaults, for people who do not use such tools daily.
-pub fn apply_style(ctx: &egui::Context) {
-    ctx.style_mut(|style| {
-        use egui::{FontId, TextStyle};
-        style
-            .text_styles
-            .insert(TextStyle::Body, FontId::proportional(16.0));
-        style
-            .text_styles
-            .insert(TextStyle::Button, FontId::proportional(16.0));
-        style
-            .text_styles
-            .insert(TextStyle::Small, FontId::proportional(13.0));
-        style
-            .text_styles
-            .insert(TextStyle::Heading, FontId::proportional(22.0));
-        style.spacing.button_padding = egui::vec2(14.0, 8.0);
-        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-    });
+pub use theme::apply_style;
+
+/// What the window must do by itself after being minimized or asked to close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowStep {
+    Close,
+    /// A run is changing the system; closing now would leave it half done.
+    Refuse,
+    Nothing,
 }
 
-/// A screen that scrolls when the window is too low for it.
-fn scrolled(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, content);
-}
-
-/// The main action of a screen: filled with the accent colour.
-pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool, size: egui::Vec2) -> bool {
-    let button = egui::Button::new(
-        RichText::new(label)
-            .size(18.0)
-            .strong()
-            .color(Color32::WHITE),
-    )
-    .fill(ACCENT)
-    .corner_radius(8)
-    .min_size(size);
-    ui.add_enabled(enabled, button).clicked()
+fn window_step(
+    close_requested: bool,
+    minimized: bool,
+    minimize_to_tray: bool,
+    running: Option<Action>,
+) -> WindowStep {
+    let changing = running.is_some_and(|a| a != Action::Status);
+    if close_requested && changing {
+        WindowStep::Refuse
+    } else if !close_requested && minimized && minimize_to_tray && running.is_none() {
+        // The icon next to the clock stays and opens a new window.
+        WindowStep::Close
+    } else {
+        WindowStep::Nothing
+    }
 }
 
 /// One line of the change summary in the user's language.
@@ -122,6 +104,8 @@ pub struct App {
     show_details: bool,
     autostart: Option<Autostart>,
     autostart_error: Option<String>,
+    close_refused: bool,
+    logo: Option<egui::TextureHandle>,
     /// What the ledger looked like when the status was last read.
     seen: String,
     looked: std::time::Instant,
@@ -167,6 +151,8 @@ impl App {
             show_details: false,
             autostart: store.autostart(),
             autostart_error: None,
+            close_refused: false,
+            logo: None,
             seen: store.stamp(),
             looked: std::time::Instant::now(),
             look_every: Duration::from_secs(2),
@@ -271,271 +257,6 @@ impl App {
         }
     }
 
-    fn card(&self, ui: &mut egui::Ui) {
-        let (color, title, body) = match &self.status {
-            None => (GREY, self.t("Gui.Card.Checking"), String::new()),
-            Some(s) if s.legacy => (AMBER, self.t("Gui.Card.Legacy"), self.t("Status.Legacy")),
-            Some(s) if s.applied.is_none() && s.owned_changes > 0 => (
-                AMBER,
-                self.t("Gui.Card.Leftovers"),
-                self.t("Gui.Card.LeftoversHint"),
-            ),
-            Some(s) if s.applied.is_none() => {
-                (GREY, self.t("Gui.Card.Off"), self.t("Gui.Card.OffHint"))
-            }
-            Some(s) if !s.in_place => (
-                AMBER,
-                self.t("Gui.Card.Disturbed"),
-                self.t("Gui.Card.DisturbedHint"),
-            ),
-            Some(s) if s.required_failing > 0 => {
-                let failing: Vec<String> = s
-                    .services
-                    .iter()
-                    .filter(|x| !x.verdict.ok && x.mode == aidns_core::services::Mode::Required)
-                    .map(|x| text::get(self.lang, &x.name))
-                    .collect();
-                (
-                    RED,
-                    text::format(self.lang, "Gui.Card.Broken", &[failing.join(", ")]),
-                    self.t("Gui.Card.BrokenHint"),
-                )
-            }
-            Some(s) => {
-                let working: Vec<String> = s
-                    .services
-                    .iter()
-                    .filter(|x| {
-                        x.verdict.ok
-                            && !x.verdict.uncertain
-                            && x.mode != aidns_core::services::Mode::Off
-                    })
-                    .map(|x| text::get(self.lang, &x.name))
-                    .collect();
-                let uncertain: Vec<String> = s
-                    .services
-                    .iter()
-                    .filter(|x| x.verdict.ok && x.verdict.uncertain)
-                    .map(|x| text::get(self.lang, &x.name))
-                    .collect();
-                let provider = s
-                    .applied
-                    .as_ref()
-                    .map(|a| a.provider.clone())
-                    .unwrap_or_default();
-                let mut body = text::format(self.lang, "Gui.Card.Through", &[provider]);
-                if !uncertain.is_empty() {
-                    body.push('\n');
-                    body.push_str(&text::format(
-                        self.lang,
-                        "Gui.Card.Uncertain",
-                        &[uncertain.join(", ")],
-                    ));
-                }
-                (
-                    GREEN,
-                    text::format(self.lang, "Gui.Card.Works", &[working.join(", ")]),
-                    body,
-                )
-            }
-        };
-        egui::Frame::new()
-            .fill(color)
-            .corner_radius(10)
-            .inner_margin(18)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(title)
-                        .size(20.0)
-                        .strong()
-                        .color(Color32::WHITE),
-                );
-                if !body.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(body).size(14.0).color(Color32::WHITE));
-                }
-            });
-    }
-
-    fn main_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        self.card(ui);
-        ui.add_space(16.0);
-        let status = self.status.as_ref();
-        let enabled = status.is_some_and(|s| s.applied.is_some());
-        let legacy = status.is_some_and(|s| s.legacy);
-        let leftovers = !enabled
-            && !legacy
-            && status.is_some_and(|s| s.applied.is_none() && s.owned_changes > 0);
-        let busy = self.job.is_some();
-        let mut chosen = None;
-        ui.vertical_centered(|ui| {
-            let (label, hint, action) = if enabled {
-                ("Gui.Button.Disable", "Gui.Hint.Disable", Action::Disable)
-            } else {
-                ("Gui.Button.Enable", "Gui.Hint.Enable", Action::Enable)
-            };
-            let width = ui.available_width().min(BUTTON_WIDTH);
-            if primary(ui, &self.t(label), !busy, egui::vec2(width, 56.0)) {
-                chosen = Some(action);
-            }
-            self.hint(ui, hint);
-            let mut others = Vec::new();
-            if legacy {
-                others.push((
-                    "Gui.Button.DisableLegacy",
-                    "Gui.Hint.Disable",
-                    Action::Disable,
-                ));
-            }
-            if leftovers {
-                others.push(("Gui.Button.Restore", "Gui.Hint.Restore", Action::Disable));
-            }
-            if enabled {
-                others.push(("Gui.Button.Update", "Gui.Hint.Update", Action::Update));
-            }
-            others.push(("Gui.Button.Check", "Gui.Hint.Check", Action::Status));
-            for (label, hint, action) in others {
-                ui.add_space(8.0);
-                let button = egui::Button::new(self.t(label)).min_size(egui::vec2(width, 40.0));
-                if ui.add_enabled(!busy, button).clicked() {
-                    chosen = Some(action);
-                }
-                self.hint(ui, hint);
-            }
-        });
-        if let Some(action) = chosen {
-            self.start(ctx, action, Options::default());
-        }
-        self.start_with_windows(ui);
-        ui.add_space(12.0);
-        if busy {
-            self.progress(ui);
-        } else if let Some(outcome) = self.last_outcome {
-            let (key, color) = match outcome {
-                Outcome::Success => ("Gui.Outcome.Success", GREEN),
-                Outcome::WithProblems => ("Gui.Outcome.Problems", AMBER),
-                Outcome::NoResolver => ("Gui.Outcome.NoResolver", RED),
-                Outcome::Cancelled => ("Gui.Outcome.Cancelled", GREY),
-                Outcome::Busy => ("Gui.Outcome.Busy", AMBER),
-                Outcome::Failure | Outcome::Interrupted => ("Gui.Outcome.Failure", RED),
-            };
-            let checked_only = self.last_action == Some(Action::Status);
-            if !checked_only {
-                ui.label(RichText::new(self.t(key)).color(color));
-            }
-            let important: Vec<&Event> = self
-                .events
-                .iter()
-                .filter(|e| {
-                    matches!(e.level, Level::Fail | Level::Warn) && e.key != "Status.Legacy"
-                })
-                .take(4)
-                .collect();
-            for e in important {
-                ui.label(
-                    RichText::new(text::format(self.lang, &e.key, &e.args))
-                        .small()
-                        .color(if e.level == Level::Fail { RED } else { AMBER }),
-                );
-            }
-        }
-        ui.add_space(8.0);
-        let toggle = if self.show_details {
-            self.t("Gui.Details.Hide")
-        } else {
-            self.t("Gui.Details.Show")
-        };
-        if ui.link(toggle).clicked() {
-            self.show_details = !self.show_details;
-        }
-        if self.show_details {
-            self.details(ui);
-        }
-    }
-
-    fn start_with_windows(&mut self, ui: &mut egui::Ui) {
-        let Some(autostart) = self.autostart else {
-            return;
-        };
-        ui.add_space(14.0);
-        ui.separator();
-        let mut on = autostart.on;
-        if switch::switch(ui, &mut on, &self.t("Gui.Autostart")).changed() {
-            self.autostart_error = self.store.set_autostart(on).err();
-            self.autostart = self.store.autostart();
-        }
-        self.hint(ui, "Gui.Autostart.Hint");
-        if autostart.unprotected && autostart.on {
-            ui.label(
-                RichText::new(self.t("Gui.Autostart.Unprotected"))
-                    .small()
-                    .color(AMBER),
-            );
-        }
-        if let Some(e) = &self.autostart_error {
-            let message = text::format(self.lang, "Gui.Autostart.Failed", std::slice::from_ref(e));
-            ui.label(RichText::new(message).small().color(RED));
-        }
-    }
-
-    /// One short line under a button that says what it does.
-    fn hint(&self, ui: &mut egui::Ui, key: &str) {
-        ui.label(RichText::new(self.t(key)).small().color(GREY));
-    }
-
-    fn progress(&mut self, ui: &mut egui::Ui) {
-        for (i, step) in self.steps.iter().enumerate() {
-            let last = i + 1 == self.steps.len();
-            ui.horizontal(|ui| {
-                if last {
-                    ui.spinner();
-                } else {
-                    ui.label(RichText::new("✔").color(GREEN));
-                }
-                ui.label(step);
-            });
-        }
-        if let Some(job) = &self.job
-            && ui.button(self.t("Gui.Button.Stop")).clicked()
-        {
-            job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    fn details(&self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical()
-            .max_height(260.0)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for e in self.events.iter().filter(|e| e.level != Level::Trace) {
-                    let color = match e.level {
-                        Level::Ok => GREEN,
-                        Level::Warn => AMBER,
-                        Level::Fail => RED,
-                        Level::Step => Color32::from_rgb(9, 105, 218),
-                        _ => GREY,
-                    };
-                    ui.label(
-                        RichText::new(text::format(self.lang, &e.key, &e.args))
-                            .small()
-                            .color(color),
-                    );
-                }
-                if let Some(log) = &self.last_log {
-                    ui.label(
-                        RichText::new(text::format(
-                            self.lang,
-                            "Run.Log",
-                            std::slice::from_ref(log),
-                        ))
-                        .small()
-                        .color(GREY),
-                    );
-                }
-            });
-    }
-
     fn dialog(&mut self, ctx: &egui::Context) {
         let Some((question, reply)) = self.question.clone() else {
             return;
@@ -603,49 +324,86 @@ impl App {
     }
 
     fn guide(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, page: u8) {
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(text::format(
-                self.lang,
-                "Gui.Guide.Step",
-                &[(page + 1).to_string(), "3".into()],
-            ))
-            .color(GREY),
-        );
-        ui.heading(self.t(&format!("Gui.Guide.Title{page}")));
-        ui.add_space(6.0);
-        ui.label(self.t(&format!("Gui.Guide.Text{page}")));
-        ui.add_space(12.0);
+        let step = [(page + 1).to_string(), "3".into()];
+        widgets::muted(ui, &text::format(self.lang, "Gui.Guide.Step", &step));
+        widgets::progress_bar(ui, f32::from(page + 1) / 3.0);
+        widgets::card(ui, |ui| {
+            let font = theme::strong(ui.ctx(), 22.0);
+            ui.label(RichText::new(self.t(&format!("Gui.Guide.Title{page}"))).font(font));
+            ui.add(egui::Label::new(self.t(&format!("Gui.Guide.Text{page}"))).wrap());
+        });
         if page == 1 {
-            self.settings.service_modes(ui, self.lang, true);
+            widgets::card(ui, |ui| {
+                self.settings.service_modes(ui, self.lang, true);
+            });
         }
-        ui.add_space(20.0);
-        ui.horizontal_wrapped(|ui| {
-            if page < 2 {
-                if primary(ui, &self.t("Gui.Guide.Next"), true, egui::vec2(160.0, 44.0)) {
-                    self.screen = Screen::Guide(page + 1);
-                }
-            } else {
-                if primary(
-                    ui,
-                    &self.t("Gui.Button.Enable"),
-                    true,
-                    egui::vec2(200.0, 44.0),
-                ) {
-                    self.settings.save();
-                    self.screen = Screen::Main;
-                    self.start(ctx, Action::Enable, Options::default());
-                }
-                if ui.button(self.t("Gui.Guide.Later")).clicked() {
-                    self.settings.save();
-                    self.screen = Screen::Main;
-                    self.start(ctx, Action::Status, Options::default());
-                }
+        ui.add_space(8.0);
+        if page < 2 {
+            if widgets::primary(ui, &self.t("Gui.Guide.Next")).clicked() {
+                self.screen = Screen::Guide(page + 1);
             }
-            if page > 0 && ui.button(self.t("Gui.Guide.Back")).clicked() {
-                self.screen = Screen::Guide(page - 1);
+        } else {
+            if widgets::primary(ui, &self.t("Gui.Button.Enable")).clicked() {
+                self.settings.save();
+                self.screen = Screen::Main;
+                self.start(ctx, Action::Enable, Options::default());
+            }
+            if widgets::secondary(ui, &self.t("Gui.Guide.Later")).clicked() {
+                self.settings.save();
+                self.screen = Screen::Main;
+                self.start(ctx, Action::Status, Options::default());
+            }
+        }
+        if page > 0 && ui.button(self.t("Gui.Guide.Back")).clicked() {
+            self.screen = Screen::Guide(page - 1);
+        }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let logo = self.logo.get_or_insert_with(|| {
+                let bytes = include_bytes!("../../assets/icon-64.rgba");
+                let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], bytes);
+                ui.ctx()
+                    .load_texture("logo", image, egui::TextureOptions::LINEAR)
+            });
+            ui.add(egui::Image::new((logo.id(), egui::vec2(28.0, 28.0))));
+            let font = theme::strong(ui.ctx(), 20.0);
+            ui.label(RichText::new("AI-DNS").font(font));
+            widgets::muted(ui, crate::config::VERSION);
+            if self.screen == Screen::Main {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button = egui::Button::new(self.t("Gui.Button.Settings"));
+                    if ui.add_enabled(self.job.is_none(), button).clicked() {
+                        self.settings = settings_view::SettingsView::load(self.store.clone());
+                        self.screen = Screen::Settings;
+                    }
+                });
             }
         });
+    }
+
+    fn follow_the_window(&mut self, ctx: &egui::Context) {
+        let (closing, minimized) = ctx.input(|i| {
+            (
+                i.viewport().close_requested(),
+                i.viewport().minimized == Some(true),
+            )
+        });
+        // There is no icon to go to where autostart is unknown.
+        let to_tray = self.autostart.is_some() && self.settings.state.settings.minimize_to_tray;
+        let running = self.job.as_ref().map(|j| j.action);
+        match window_step(closing, minimized, to_tray, running) {
+            WindowStep::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            WindowStep::Refuse => {
+                self.close_refused = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            WindowStep::Nothing => {}
+        }
+        if self.job.is_none() {
+            self.close_refused = false;
+        }
     }
 }
 
@@ -661,40 +419,30 @@ impl eframe::App for App {
             self.new_version = found;
             self.update_check = None;
         }
+        self.follow_the_window(ctx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(20))
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("AI-DNS").size(24.0).strong());
-                    ui.label(RichText::new(crate::config::VERSION).color(GREY));
-                    if self.screen == Screen::Main {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let button = egui::Button::new(self.t("Gui.Button.Settings"));
-                            if ui.add_enabled(self.job.is_none(), button).clicked() {
-                                self.settings =
-                                    settings_view::SettingsView::load(self.store.clone());
-                                self.screen = Screen::Settings;
-                            }
-                        });
+                widgets::column(ui, |ui| {
+                    self.header(ui);
+                    if let Some(version) = &self.new_version {
+                        ui.hyperlink_to(
+                            text::format(
+                                self.lang,
+                                "Gui.Update.Available",
+                                std::slice::from_ref(version),
+                            ),
+                            crate::config::RELEASES,
+                        );
                     }
                 });
-                if let Some(version) = &self.new_version {
-                    ui.hyperlink_to(
-                        text::format(
-                            self.lang,
-                            "Gui.Update.Available",
-                            std::slice::from_ref(version),
-                        ),
-                        crate::config::RELEASES,
-                    );
-                }
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 match self.screen {
                     Screen::Guide(page) => {
-                        scrolled(ui, |ui| self.guide(ui, ctx, page));
+                        widgets::scrolled(ui, |ui| self.guide(ui, ctx, page));
                     }
                     Screen::Main => {
-                        scrolled(ui, |ui| self.main_screen(ui, ctx));
+                        widgets::scrolled(ui, |ui| self.main_screen(ui, ctx));
                     }
                     Screen::Settings => {
                         let lang_before = self.settings.state.settings.language;
@@ -750,7 +498,7 @@ pub fn run_window() -> i32 {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AI-DNS")
-            .with_inner_size([560.0, 640.0])
+            .with_inner_size([560.0, 720.0])
             .with_min_inner_size(MIN_SIZE)
             .with_icon(icon()),
         ..Default::default()
@@ -782,6 +530,18 @@ pub fn run_window() -> i32 {
     if result.is_ok() { 0 } else { 1 }
 }
 
+/// The `--after-restart` process of the cleanup task.
+pub fn run_after_restart() -> i32 {
+    #[cfg(windows)]
+    {
+        crate::tray::windows::turn_off_after_restart()
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
 /// The `--tray` process. Linux has no icon, so it opens the window.
 pub fn run_tray() -> i32 {
     #[cfg(windows)]
@@ -797,6 +557,29 @@ pub fn run_tray() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_closes_or_stays_for_the_right_reasons() {
+        use WindowStep::{Close, Nothing, Refuse};
+        let enable = Some(Action::Enable);
+        let check = Some(Action::Status);
+        for (closing, minimized, to_tray, running, expected) in [
+            (true, false, false, None, Nothing),
+            (true, false, false, enable, Refuse),
+            (true, false, false, Some(Action::Disable), Refuse),
+            (true, false, false, check, Nothing),
+            (false, true, true, None, Close),
+            (false, true, false, None, Nothing),
+            (false, true, true, enable, Nothing),
+            (false, false, true, None, Nothing),
+        ] {
+            assert_eq!(
+                window_step(closing, minimized, to_tray, running),
+                expected,
+                "{closing} {minimized} {to_tray} {running:?}"
+            );
+        }
+    }
 
     #[test]
     fn summary_lines_are_translated() {

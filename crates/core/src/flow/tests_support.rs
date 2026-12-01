@@ -35,6 +35,8 @@ pub struct TestNet {
     pub system: RefCell<HashMap<String, Vec<IpAddr>>>,
     /// What the system resolves to after its next answer, as after a DNS change.
     pub system_then: RefCell<Option<HashMap<String, Vec<IpAddr>>>>,
+    /// How many of the next system lookups get no answer.
+    pub silent_resolves: Cell<usize>,
     pub intercepted: Cell<bool>,
     pub requests: RefCell<Vec<String>>,
 }
@@ -151,6 +153,10 @@ impl Network for TestNet {
     }
 
     fn system_resolve(&self, names: &[String]) -> Vec<Result<Vec<IpAddr>, String>> {
+        if let Some(left) = self.silent_resolves.get().checked_sub(1) {
+            self.silent_resolves.set(left);
+            return vec![Err("no answer".to_string()); names.len()];
+        }
         let answers = names
             .iter()
             .map(|n| {

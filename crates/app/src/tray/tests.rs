@@ -22,6 +22,7 @@ impl Fake {
                 leftovers: false,
                 stamp: String::new(),
                 auto_check: false,
+                quit_turns_off: false,
                 interval_hours: 1,
                 lang: Lang::En,
             },
@@ -158,6 +159,9 @@ fn the_menu_and_the_look_follow_the_state() {
         menu.contains(&(en("Tray.QuitOn"), true)),
         "says it stays on"
     );
+    fake.0.borrow_mut().snapshot.quit_turns_off = true;
+    tray.tick(1000);
+    assert!(labels(&tray).contains(&(en("Tray.QuitAndOff"), true)));
 
     fake.turn(false, "");
     fake.0.borrow_mut().snapshot.leftovers = true;
@@ -304,6 +308,55 @@ fn stop_automatic_checks_and_quit() {
     assert!(tray.should_quit());
     tray.command(Command::TurnOn);
     assert_eq!(fake.works().len(), 2, "nothing starts while quitting");
+}
+
+#[test]
+fn quitting_turns_off_first_and_stays_when_that_fails() {
+    let fake = Fake::new();
+    fake.turn(true, "a");
+    fake.0.borrow_mut().snapshot.quit_turns_off = true;
+    let mut tray = Tray::new(fake.clone());
+    assert!(!tray.is_leaving());
+    tray.command(Command::Quit);
+    assert_eq!(fake.works(), [Work::Disable]);
+    assert!(tray.is_leaving() && !tray.should_quit());
+    tray.command(Command::Quit);
+    assert_eq!(fake.works().len(), 1);
+    fake.finish(Done::Action(Outcome::Busy));
+    assert_eq!(tray.tick(1), Some(en("Tray.Notice.QuitFailed")));
+    assert!(
+        !tray.is_leaving() && !tray.should_quit(),
+        "still on, so it stays"
+    );
+
+    tray.command(Command::Quit);
+    fake.turn(false, "");
+    fake.finish(Done::Action(Outcome::Success));
+    assert_eq!(tray.tick(3), None);
+    assert!(tray.should_quit());
+
+    // Off already: nothing to turn off. Leftovers are restored.
+    let mut tray = Tray::new(Fake::new());
+    tray.command(Command::Quit);
+    assert!(tray.should_quit());
+    let fake = Fake::new();
+    fake.0.borrow_mut().snapshot.leftovers = true;
+    fake.0.borrow_mut().snapshot.quit_turns_off = true;
+    let mut tray = Tray::new(fake.clone());
+    tray.command(Command::Quit);
+    assert_eq!(fake.works(), [Work::Disable]);
+
+    // A run in progress is stopped, and what it left on is then turned off.
+    let fake = Fake::new();
+    fake.0.borrow_mut().snapshot.quit_turns_off = true;
+    let mut tray = Tray::new(fake.clone());
+    tray.command(Command::TurnOn);
+    tray.command(Command::Quit);
+    assert!(fake.0.borrow().started[0].1.load(Ordering::Relaxed));
+    fake.turn(true, "a");
+    fake.finish(Done::Action(Outcome::Success));
+    tray.tick(1);
+    assert_eq!(fake.works(), [Work::Enable, Work::Disable]);
 }
 
 #[test]
