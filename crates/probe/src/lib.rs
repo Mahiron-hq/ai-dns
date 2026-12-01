@@ -363,9 +363,22 @@ pub(crate) mod tests {
                     let service = hyper::service::service_fn(
                         |req: hyper::Request<hyper::body::Incoming>| async move {
                             let body = format!("h2 {}", req.uri().path());
-                            Ok::<_, std::convert::Infallible>(hyper::Response::new(
-                                http_body_util::Full::new(bytes::Bytes::from(body)),
-                            ))
+                            let mut response = hyper::Response::new(http_body_util::Full::new(
+                                bytes::Bytes::from(body),
+                            ));
+                            if req.uri().path() == "/many-headers" {
+                                let value = "a".repeat(4000);
+                                for i in 0..12 {
+                                    response.headers_mut().insert(
+                                        hyper::header::HeaderName::from_bytes(
+                                            format!("x-large-{i}").as_bytes(),
+                                        )
+                                        .unwrap(),
+                                        value.parse().unwrap(),
+                                    );
+                                }
+                            }
+                            Ok::<_, std::convert::Infallible>(response)
                         },
                     );
                     let _ = hyper::server::conn::http2::Builder::new(
@@ -394,6 +407,56 @@ pub(crate) mod tests {
         let (result, body) = runtime.block_on(crate::https::run_one(&config, &request));
         assert_eq!(result.status, Some(200), "{result:?}");
         assert_eq!(body, b"h2 /dns-query".to_vec());
+
+        // gemini.google.com sends far more than 16 KB of response headers.
+        let request = HttpsRequest {
+            path: "/many-headers".into(),
+            ..request
+        };
+        let (result, body) = runtime.block_on(crate::https::run_one(&config, &request));
+        assert_eq!(result.status, Some(200), "{result:?}");
+        assert_eq!(body, b"h2 /many-headers".to_vec());
+    }
+
+    /// The real sites through their real addresses: whatever they answer (a block page included),
+    /// the probe must understand it. Local test servers do not behave like these.
+    #[test]
+    #[ignore = "needs the internet"]
+    fn real_sites_answer_the_probe() {
+        let network = LiveNetwork::system().unwrap();
+        let hosts: Vec<String> = [
+            "gemini.google.com",
+            "generativelanguage.googleapis.com",
+            "chatgpt.com",
+            "api.openai.com",
+            "claude.ai",
+            "api.anthropic.com",
+            "github.com",
+        ]
+        .map(String::from)
+        .to_vec();
+        let requests: Vec<HttpsRequest> = hosts
+            .iter()
+            .zip(network.system_resolve(&hosts))
+            .map(|(host, addresses)| HttpsRequest {
+                address: *addresses
+                    .unwrap_or_else(|e| panic!("{host}: {e}"))
+                    .iter()
+                    .find(|a| a.is_ipv4())
+                    .unwrap_or_else(|| panic!("{host}: no IPv4 address")),
+                host: host.clone(),
+                path: "/".into(),
+                headers: vec![],
+                max_bytes: 65536,
+            })
+            .collect();
+        let mut failed = Vec::new();
+        for (host, result) in hosts.iter().zip(network.https(&requests)) {
+            if result.status.is_none() {
+                failed.push(format!("{host}: {:?} {}", result.error, result.detail));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     #[test]

@@ -16,6 +16,7 @@ use crate::dns::join_all;
 use crate::{Config, USER_AGENT};
 
 const BODY_TEXT: usize = 16384;
+const MAX_HEADERS: u32 = 256 * 1024;
 
 enum Sender {
     H1(hyper::client::conn::http1::SendRequest<Empty<Bytes>>),
@@ -32,6 +33,17 @@ impl Sender {
             Sender::H2(s) => s.send_request(request).await,
         }
     }
+}
+
+/// hyper names only the layer that failed ("http2 error"); the cause says what happened.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text = format!("{text}: {cause}");
+        source = cause.source();
+    }
+    text
 }
 
 fn classify_connect(error: &std::io::Error) -> ProbeError {
@@ -151,7 +163,10 @@ async fn probe(
     let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
     let io = TokioIo::new(tls);
     let (mut sender, driver) = if h2 {
-        match hyper::client::conn::http2::handshake::<_, _, Empty<Bytes>>(TokioExecutor::new(), io)
+        // Google answers with more headers than the 16 KB the library accepts by default.
+        match hyper::client::conn::http2::Builder::new(TokioExecutor::new())
+            .max_header_list_size(MAX_HEADERS)
+            .handshake::<_, Empty<Bytes>>(io)
             .await
         {
             Ok((sender, connection)) => (
@@ -215,7 +230,7 @@ async fn probe(
             } else {
                 ProbeError::BadResponse
             };
-            result.detail = e.to_string();
+            result.detail = describe(&e);
             driver.abort();
             return;
         }
