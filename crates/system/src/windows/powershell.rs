@@ -26,8 +26,9 @@ try {
         'ipv6' {
             $adapter = Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceGuid -eq $data.guid } | Select-Object -First 1
             if ($null -eq $adapter) { throw "adapter $($data.guid) not found" }
-            if ($data.enabled) { $null = Enable-NetAdapterBinding -InputObject $adapter -ComponentID ms_tcpip6 }
-            else { $null = Disable-NetAdapterBinding -InputObject $adapter -ComponentID ms_tcpip6 }
+            $name = [Management.Automation.WildcardPattern]::Escape($adapter.Name)
+            if ($data.enabled) { $null = Enable-NetAdapterBinding -Name $name -ComponentID ms_tcpip6 -IncludeHidden }
+            else { $null = Disable-NetAdapterBinding -Name $name -ComponentID ms_tcpip6 -IncludeHidden }
             Emit $true
         }
         'nrpt_list' {
@@ -56,8 +57,9 @@ catch {
 }
 "#;
 
-fn encoded() -> String {
-    let utf16: Vec<u8> = SCRIPT.encode_utf16().flat_map(u16::to_le_bytes).collect();
+fn encoded(prelude: &str) -> String {
+    let script = format!("{prelude}{SCRIPT}");
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     base64::engine::general_purpose::STANDARD.encode(utf16)
 }
 
@@ -68,8 +70,12 @@ fn powershell() -> String {
 
 /// Runs one operation and returns its JSON result.
 pub fn call(op: &str, data: Value) -> SysResult<Value> {
+    run(op, data, "")
+}
+
+fn run(op: &str, data: Value, prelude: &str) -> SysResult<Value> {
     let input = json!({ "op": op, "data": data }).to_string();
-    let script = encoded();
+    let script = encoded(prelude);
     let args = [
         "-NoLogo",
         "-NoProfile",
@@ -86,7 +92,8 @@ pub fn call(op: &str, data: Value) -> SysResult<Value> {
         Duration::from_secs(60),
     )
     .map_err(|e| SysError::Failed(e.to_string()))?;
-    let text = out.stdout.trim();
+    // The answer is the last line; anything a cmdlet writes to the host comes before it.
+    let text = out.stdout.trim().lines().last().unwrap_or("").trim();
     if !out.success() {
         let reported = serde_json::from_str::<Value>(text)
             .ok()
@@ -106,6 +113,42 @@ pub fn call(op: &str, data: Value) -> SysResult<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs the operation through the real cmdlets with -WhatIf: Windows checks every parameter
+    /// and type and changes nothing.
+    fn what_if(op: &str, data: Value) {
+        let prelude = "$PSDefaultParameterValues = @{ '*:WhatIf' = $true }
+";
+        if let Err(e) = run(op, data.clone(), prelude) {
+            panic!("{op} {data}: {e}");
+        }
+    }
+
+    #[test]
+    fn every_changing_operation_is_accepted_by_windows() {
+        let adapter = crate::windows::native::adapters()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.gateway_v4)
+            .expect("an adapter with a gateway");
+        let guid = adapter.guid;
+        what_if("ipv6", json!({ "guid": guid, "enabled": false }));
+        what_if("ipv6", json!({ "guid": guid, "enabled": true }));
+        what_if(
+            "set_dns",
+            json!({ "index": adapter.index, "servers": ["203.0.113.7", "203.0.113.8"] }),
+        );
+        what_if("set_dns", json!({ "index": adapter.index, "servers": [] }));
+        what_if(
+            "nrpt_add",
+            json!({ "namespaces": ["zz-aidns-test.invalid", ".zz-aidns-test.invalid"], "servers": ["203.0.113.7"], "comment": "AIDNSTEST" }),
+        );
+        what_if(
+            "doh_add",
+            json!({ "address": "203.0.113.7", "template": "https://zz.invalid/dns-query", "fallback": true }),
+        );
+        what_if("flush", json!({}));
+    }
 
     #[test]
     fn reads_and_reports_errors() {

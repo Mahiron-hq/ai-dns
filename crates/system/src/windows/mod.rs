@@ -501,6 +501,54 @@ mod tests {
         p.flush_dns().unwrap();
     }
 
+    /// Switches IPv6 off and on and sets a static DNS server on the adapter named by
+    /// AIDNS_TEST_ADAPTER, then puts both back. CI runs it on its throwaway machine; elsewhere,
+    /// name an adapter that is not in use.
+    #[test]
+    #[ignore = "changes the adapter named by AIDNS_TEST_ADAPTER; needs administrator rights"]
+    fn toggles_ipv6_and_dns_of_the_test_adapter() {
+        let Ok(name) = std::env::var("AIDNS_TEST_ADAPTER") else {
+            return;
+        };
+        let p = WindowsPlatform::new();
+        let find = || {
+            p.adapters()
+                .unwrap()
+                .into_iter()
+                .find(|a| a.name == name)
+                .unwrap_or_else(|| panic!("no adapter {name}"))
+        };
+        // The adapter list takes a moment to follow a change.
+        let wait_for = |what: &str, done: &dyn Fn(&Adapter) -> bool| {
+            for _ in 0..50 {
+                if done(&find()) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            panic!("{what} did not happen: {:?}", find());
+        };
+        let before = find();
+
+        p.set_ipv6(&before.id, false).unwrap();
+        let off = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            wait_for("IPv6 off", &|a| a.ipv6_enabled == Some(false));
+        }));
+        p.set_ipv6(&before.id, before.ipv6_enabled == Some(true))
+            .unwrap();
+        off.unwrap();
+        wait_for("IPv6 restore", &|a| a.ipv6_enabled == before.ipv6_enabled);
+
+        let server: IpAddr = "203.0.113.53".parse().unwrap();
+        p.set_static_dns(&before.id, &[server], &before.static_v6)
+            .unwrap();
+        let set = find().static_v4;
+        p.set_static_dns(&before.id, &before.static_v4, &before.static_v6)
+            .unwrap();
+        assert_eq!(set, vec![server]);
+        assert_eq!(find().static_v4, before.static_v4);
+    }
+
     #[test]
     fn reads_the_system_without_changing_it() {
         let p = WindowsPlatform::new();
