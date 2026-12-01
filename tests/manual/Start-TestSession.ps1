@@ -12,36 +12,22 @@
     Path to ai-dns-cli.exe. By default the release build of this repository, then the debug build,
     then the installed copy.
 
+.PARAMETER SelfTest
+    Takes one state snapshot, reports the parts that could not be read and exits. Changes nothing
+    and writes nothing.
+
 .EXAMPLE
     .\tests\manual\Start-TestSession.ps1
 #>
 [CmdletBinding()]
-param([string] $Cli)
+param([string] $Cli, [switch] $SelfTest)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { Write-Verbose 'Console encoding is fixed by the host.' }
 
-$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Cli) {
-    $Cli = @(
-        (Join-Path $repo 'target\release\ai-dns-cli.exe'),
-        (Join-Path $repo 'target\debug\ai-dns-cli.exe'),
-        (Join-Path $env:ProgramFiles 'AI-DNS\ai-dns-cli.exe')
-    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-}
-if (-not $Cli -or -not (Test-Path -LiteralPath $Cli)) { throw 'ai-dns-cli.exe not found; build it or pass -Cli.' }
-$window = Join-Path (Split-Path -Parent $Cli) 'AI-DNS.exe'
-$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Start this script from an administrator PowerShell window.'
-}
 $dataRoot = Join-Path $env:ProgramData 'AI-DNS'
 $legacyRoot = Join-Path $env:ProgramData 'AIDNS'
-$session = Join-Path $PSScriptRoot ('sessions\{0:yyyyMMdd_HHmmss}' -f (Get-Date))
-$null = New-Item -ItemType Directory -Path $session -Force
-$journal = Join-Path $session 'journal.txt'
-$null = Start-Transcript -LiteralPath (Join-Path $session 'transcript.txt')
 $policyValues = @(
     @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'DnsOverHttpsMode'), @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'BuiltInDnsClientEnabled'),
     @('HKLM:\SOFTWARE\Policies\Chromium', 'DnsOverHttpsMode'), @('HKLM:\SOFTWARE\Policies\Chromium', 'BuiltInDnsClientEnabled'),
@@ -62,6 +48,13 @@ function Get-SafeValue {
     try { return & $Reader } catch { return "<error: $($_.Exception.Message)>" }
 }
 
+function Get-RegistryText {
+    param([Parameter(Mandatory)] [string] $Key, [Parameter(Mandatory)] [string] $Name)
+    $item = Get-Item -LiteralPath $Key -ErrorAction SilentlyContinue
+    if ($null -eq $item) { return '' }
+    return [string]$item.GetValue($Name, '')
+}
+
 function Get-NetworkSnapshot {
     $hostsPath = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
     [ordered]@{
@@ -77,8 +70,8 @@ function Get-NetworkSnapshot {
                     Status      = [string]$_.Status
                     DnsV4       = @(Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses })
                     DnsV6       = @(Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv6 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses })
-                    StaticV4    = [string](Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid" -Name NameServer -ErrorAction SilentlyContinue).NameServer
-                    StaticV6    = [string](Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces\$guid" -Name NameServer -ErrorAction SilentlyContinue).NameServer
+                    StaticV4    = Get-RegistryText "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid" 'NameServer'
+                    StaticV6    = Get-RegistryText "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces\$guid" 'NameServer'
                     IPv6        = if ($null -ne $binding) { [bool]$binding.Enabled } else { $null }
                 }
             })
@@ -89,7 +82,7 @@ function Get-NetworkSnapshot {
         }
         Nrpt      = Get-SafeValue {
             @(Get-DnsClientNrptRule -ErrorAction SilentlyContinue | ForEach-Object {
-                [ordered]@{ Name = $_.Name; Namespace = @($_.Namespace); NameServers = @($_.NameServers); Comment = $_.Comment }
+                [ordered]@{ Name = $_.Name; Namespace = @($_.Namespace); NameServers = @($_.NameServers | ForEach-Object { "$_" }); Comment = $_.Comment }
             })
         }
         Doh       = Get-SafeValue {
@@ -110,7 +103,7 @@ function Get-NetworkSnapshot {
         }
         DataDir   = Get-SafeValue {
             if (-not (Test-Path -LiteralPath $dataRoot)) { return 'absent' }
-            @(Get-ChildItem -LiteralPath $dataRoot -Recurse -Force | ForEach-Object { '{0} {1}' -f $_.FullName.Substring($dataRoot.Length), $_.Length })
+            @(Get-ChildItem -LiteralPath $dataRoot -Recurse -Force -File | ForEach-Object { '{0} {1}' -f $_.FullName.Substring($dataRoot.Length), $_.Length })
         }
         Ledger    = Get-SafeValue { $path = Join-Path $dataRoot 'ledger.json'; if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { 'absent' } }
         Settings  = Get-SafeValue { $path = Join-Path $dataRoot 'settings.json'; if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { 'absent' } }
@@ -118,7 +111,10 @@ function Get-NetworkSnapshot {
             if (-not (Test-Path -LiteralPath $legacyRoot)) { return 'absent' }
             @(Get-ChildItem -LiteralPath $legacyRoot -Force | ForEach-Object { $_.Name })
         }
-        Task      = Get-SafeValue { $out = & schtasks.exe /Query /TN 'AI-DNS\Check' /FO LIST 2>$null; if ($LASTEXITCODE -eq 0) { @($out | Where-Object { $_ -match 'Status|Next Run|Состояние|Время следующего' }) } else { 'absent' } }
+        Task      = Get-SafeValue {
+            $task = Get-ScheduledTask -TaskPath '\AI-DNS\' -TaskName 'Check' -ErrorAction SilentlyContinue
+            if ($null -eq $task) { 'absent' } else { [string]$task.State }
+        }
         Processes = Get-SafeValue { @(Get-Process | Where-Object { $_.ProcessName -match $toolPattern } | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) }
         Services  = Get-SafeValue {
             @(Get-Service | Where-Object { $_.Name -match 'zapret|winws|goodbye|windivert|warp|adguard|dnscrypt' } | ForEach-Object { '{0} {1}' -f $_.Name, $_.Status })
@@ -158,6 +154,33 @@ function Read-TesterNote {
     return $text.Trim()
 }
 
+if ($SelfTest) {
+    $snapshot = Get-NetworkSnapshot
+    $broken = @($snapshot.Keys | Where-Object { (ConvertTo-Json -InputObject $snapshot[$_] -Depth 6) -match '\\u003cerror: |<error: ' })
+    foreach ($section in $broken) { Write-Host "$section : $($snapshot[$section])" }
+    if ($broken.Count -gt 0) { exit 1 }
+    Write-Host "Snapshot read completely: $($snapshot.Keys.Count) sections."
+    exit 0
+}
+
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not $Cli) {
+    $Cli = @(
+        (Join-Path $repo 'target\release\ai-dns-cli.exe'),
+        (Join-Path $repo 'target\debug\ai-dns-cli.exe'),
+        (Join-Path $env:ProgramFiles 'AI-DNS\ai-dns-cli.exe')
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $Cli -or -not (Test-Path -LiteralPath $Cli)) { throw 'ai-dns-cli.exe not found; build it or pass -Cli.' }
+$window = Join-Path (Split-Path -Parent $Cli) 'AI-DNS.exe'
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Start this script from an administrator PowerShell window.'
+}
+$session = Join-Path $PSScriptRoot ('sessions\{0:yyyyMMdd_HHmmss}' -f (Get-Date))
+$null = New-Item -ItemType Directory -Path $session -Force
+$journal = Join-Path $session 'journal.txt'
+$null = Start-Transcript -LiteralPath (Join-Path $session 'transcript.txt')
 $actions = [ordered]@{
     '1' = @{ Label = 'enable';             Arguments = @('enable') }
     '2' = @{ Label = 'status';             Arguments = @('status') }

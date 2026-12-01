@@ -42,6 +42,15 @@ jobs:
         run: |
           cargo llvm-cov --workspace --locked --summary-only --fail-under-lines 90
           cargo llvm-cov report -p aidns-core --summary-only --fail-under-lines 99
+      - name: Real Windows settings
+        run: |
+          $env:AIDNS_TEST_ADAPTER = (Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Select-Object -First 1).Name
+          cargo test --locked -p aidns-system -- --ignored
+      - name: Real sites
+        run: cargo test --locked -p aidns-probe -- --ignored
+      - name: Manual test script
+        shell: powershell
+        run: ./tests/manual/Start-TestSession.ps1 -SelfTest
       - name: Release build ARM64
         run: cargo build --release --locked -p ai-dns --target aarch64-pc-windows-msvc
 
