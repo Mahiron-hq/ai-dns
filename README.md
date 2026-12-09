@@ -199,7 +199,7 @@ Gemini помечается как «скорее всего работает»,
 их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
 
 **Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
-Windows или пакетный менеджер. Удаление само выполняет выключение и убирает значок, автозапуск и таймер проверки.
+Windows или пакетный менеджер. Удаление само выполняет выключение (если оно не удалось, удаление останавливается), убирает значок, автозапуск и таймер проверки и спрашивает, удалять ли настройки и журналы. Ярлык «Удалить AI-DNS» лежит и в папке установки.
 
 ### Сборка из исходников
 
@@ -389,8 +389,9 @@ the browser completely, including its background processes, and then press "Find
 `SHA256SUMS.txt` and `gh attestation verify`.
 
 **How do I remove it completely?** Press "Turn off", then uninstall the program in Windows "Apps"
-or with your package manager. Uninstalling turns AI-DNS off by itself and removes the icon,
-autostart and the check timer.
+or with your package manager. Uninstalling turns AI-DNS off by itself (and stops if that fails), removes the icon,
+autostart and the check timer, and asks whether to delete settings and logs. An "Uninstall AI-DNS"
+shortcut is also in the install folder.
 
 ### Build from source
 

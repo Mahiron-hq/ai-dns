@@ -34,8 +34,9 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - Automatic checks that run only while AI-DNS is on: from the icon on Windows, from a systemd
   timer on Linux. They report a failure with a notification.
 - The window follows the light or dark theme of the system and uses its interface font. A list
-  shows every service with a coloured dot and the state in words; shaded edges show that a screen
-  scrolls. Settings are on one page, with a choice of what minimizing does.
+  shows every service with a coloured dot and the state in words; a thin line shows that a screen
+  scrolls. Buttons and rows have focus outlines, the window can be used from the keyboard and is
+  exposed to screen readers. Settings are on one page, with a choice of what minimizing does.
 - The provider list in `catalog/` is signed with Ed25519, and the signature is checked before a
   downloaded list is used. A stale cache is used for at most 14 days.
 - After a change the old connections to the AI services are closed and browsers are told to read
@@ -46,10 +47,22 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - The command line shows a running clock for the current step.
 - Windows settings are changed through one PowerShell per run, so turning off takes a second or
   two instead of a quarter of a minute.
+- The installer always shows the folder page, offers a Start menu shortcut (on by default, no
+  folder), puts an "Uninstall AI-DNS" shortcut in the install folder and asks whether to delete
+  settings and logs. Uninstalling stops if turning AI-DNS off fails.
+- Notifications appear under the AI-DNS name and icon, and outdated ones are removed.
+- The three Claude Code checks are shown as one row, and the service choices have clearer names.
 - Release files are built in CI with a GitHub build attestation and `SHA256SUMS.txt`.
 
 ### Changed
 
+- A backup resolver is used only if it opens the same services as the main one. When a check
+  fails after applying, AI-DNS retries without the backup, then with the next resolver, and rolls
+  everything back if none works. Update rolls back the same way.
+- The "VPN is running" warning is based on the real route and its metric, not on a process name,
+  and a local system proxy is reported separately. Enabling stays possible.
+- The window size and position are saved in `window.json`; a minimized window no longer leaves a
+  tiny one at the next start.
 - Every change is recorded before it is made and confirmed after, in `ledger.json`. Rollback
   reverts a setting only while it still holds the value AI-DNS set; an interrupted run is rolled
   back first by the next one. Changes made by 2.x and 3.x are taken over by
