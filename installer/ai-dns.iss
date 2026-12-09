@@ -1,4 +1,4 @@
-#ifndef Version
+﻿#ifndef Version
   #error Pass /DVersion=x.y.z
 #endif
 #ifndef Arch
@@ -25,7 +25,7 @@ VersionInfoVersion={#Version}
 VersionInfoProductName=AI-DNS
 VersionInfoCompany=Lev Burmistrov (Mahiron-hq)
 DefaultDirName={autopf}\AI-DNS
-DefaultGroupName=AI-DNS
+DisableDirPage=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 LicenseFile={#SourceDir}\LICENSE
@@ -51,8 +51,22 @@ CloseApplications=yes
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
+[CustomMessages]
+en.StartMenuIcon=Add AI-DNS to the Start menu
+en.UninstallLink=Uninstall AI-DNS
+en.RollbackFailed=AI-DNS could not restore your network settings (code %1). The removal was stopped so the computer is not left with changed DNS. Close AI-DNS, wait a minute and try again, or run "ai-dns-cli disable" in an administrator console.
+en.DeleteData=Also delete the settings and logs of AI-DNS?
+ru.StartMenuIcon=Добавить AI-DNS в меню «Пуск»
+ru.UninstallLink=Удалить AI-DNS
+ru.RollbackFailed=AI-DNS не смог вернуть настройки сети (код %1). Удаление остановлено, чтобы на компьютере не остался изменённый DNS. Закройте AI-DNS, подождите минуту и повторите или выполните «ai-dns-cli disable» в консоли администратора.
+ru.DeleteData=Удалить также настройки и журналы AI-DNS?
+
 [Tasks]
+Name: "startmenuicon"; Description: "{cm:StartMenuIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+Type: filesandordirs; Name: "{autoprograms}\AI-DNS"
 
 [Files]
 Source: "{#SourceDir}\AI-DNS.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -63,19 +77,22 @@ Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\AI-DNS"; Filename: "{app}\AI-DNS.exe"
-Name: "{group}\{cm:UninstallProgram,AI-DNS}"; Filename: "{uninstallexe}"
+Name: "{autoprograms}\AI-DNS"; Filename: "{app}\AI-DNS.exe"; Tasks: startmenuicon
+Name: "{app}\{cm:UninstallLink}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\AI-DNS"; Filename: "{app}\AI-DNS.exe"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\AI-DNS.exe"; Parameters: "--tray"; Flags: nowait runhidden; Check: AppWasRunning
 Filename: "{app}\AI-DNS.exe"; Description: "{cm:LaunchProgram,AI-DNS}"; Flags: postinstall nowait skipifsilent shellexec
 
 [UninstallRun]
-Filename: "{app}\ai-dns-cli.exe"; Parameters: "disable --non-interactive"; Flags: runhidden waituntilterminated; RunOnceId: "Disable"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""AI-DNS\Autostart"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "Task"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""AI-DNS\Cleanup"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "Cleanup"
 
 [Code]
+var
+  WasRunning: Boolean;
+
 procedure StopRunningCopies;
 var
   Code: Integer;
@@ -83,14 +100,50 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AI-DNS.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+function IsAppRunning: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\cmd.exe'), '/C tasklist /FI "IMAGENAME eq AI-DNS.exe" /NH | find /I "AI-DNS.exe"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+function AppWasRunning: Boolean;
+begin
+  Result := WasRunning;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  WasRunning := IsAppRunning;
   StopRunningCopies;
   Result := '';
 end;
 
+function InitializeUninstall: Boolean;
+var
+  Cli: String;
+  Code: Integer;
+begin
+  Result := True;
+  StopRunningCopies;
+  Cli := ExpandConstant('{app}\ai-dns-cli.exe');
+  if not FileExists(Cli) then
+    Exit;
+  if not Exec(Cli, 'disable --non-interactive', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Code := -1;
+  if Code <> 0 then
+  begin
+    SuppressibleMsgBox(FmtMessage(CustomMessage('RollbackFailed'), [IntToStr(Code)]), mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usAppMutexCheck then
-    StopRunningCopies;
+  if CurUninstallStep = usPostUninstall then
+    if SuppressibleMsgBox(CustomMessage('DeleteData'), mbConfirmation, MB_YESNO, IDYES) = IDYES then
+    begin
+      DelTree(ExpandConstant('{commonappdata}\AI-DNS'), True, True, True);
+      DelTree(ExpandConstant('{userappdata}\AI-DNS'), True, True, True);
+    end;
 end;
