@@ -104,12 +104,11 @@ pub fn select(
         .or_else(|| complete.first().copied())
         .unwrap_or(first_good);
 
-    // A secondary that opens the same services, so a failover does not silently change what works.
+    // Windows may ask either server, so a backup must open exactly what the primary opens.
     let secondary = good
         .iter()
         .copied()
-        .find(|c| c.address != primary.address && c.mask == primary.mask)
-        .or_else(|| good.iter().copied().find(|c| c.address != primary.address));
+        .find(|c| c.address != primary.address && c.mask == primary.mask);
 
     let mut routes = Vec::new();
     let mut used: Vec<String> = Vec::new();
@@ -212,15 +211,12 @@ mod tests {
         let all = vec![a, b, c, d];
         let plan = select(&all, &services, true, "").unwrap();
         assert_eq!(plan.primary.address, ip("1.0.0.3"));
-        assert_eq!(
-            plan.secondary.as_ref().map(|s| s.address),
-            Some(ip("1.0.0.2"))
-        );
+        assert!(plan.secondary.is_none());
         assert!(plan.missing.is_empty());
         assert_eq!(plan.pinned, Pinned::NotSet);
         let route_ids: Vec<&str> = plan.routes.iter().map(|r| r.service_id.as_str()).collect();
         assert!(route_ids.contains(&"openai-api"));
-        assert_eq!(plan.servers(), vec![ip("1.0.0.3"), ip("1.0.0.2")]);
+        assert_eq!(plan.servers(), vec![ip("1.0.0.3")]);
     }
 
     #[test]
@@ -264,6 +260,38 @@ mod tests {
         assert_eq!(
             (failed.primary.address, failed.pinned),
             (ip("1.0.0.5"), Pinned::Failed)
+        );
+    }
+
+    #[test]
+    fn backup_must_open_the_same_services() {
+        let services = built_in();
+        let a = candidate(
+            "1.0.0.1",
+            "a",
+            &["chatgpt", "claude", "gemini"],
+            &services,
+            10.0,
+        );
+        let weaker = candidate("1.0.0.2", "b", &["gemini"], &services, 20.0);
+        let all = vec![a.clone(), weaker];
+        let plan = select(&all, &services, true, "").unwrap();
+        assert_eq!(plan.primary.address, ip("1.0.0.1"));
+        assert!(plan.secondary.is_none());
+        assert_eq!(plan.servers(), vec![ip("1.0.0.1")]);
+
+        let twin = candidate(
+            "1.0.0.3",
+            "c",
+            &["chatgpt", "claude", "gemini"],
+            &services,
+            30.0,
+        );
+        let both = vec![a, twin];
+        let plan = select(&both, &services, true, "").unwrap();
+        assert_eq!(
+            plan.secondary.as_ref().map(|s| s.address),
+            Some(ip("1.0.0.3"))
         );
     }
 
