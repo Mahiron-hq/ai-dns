@@ -104,6 +104,28 @@ fn the_guide_saves_choices_and_starts() {
 }
 
 #[test]
+fn the_main_actions_work_from_the_keyboard() {
+    let (mut h, jobs, _) = app(false);
+    h.get_by_label(&en("Gui.Button.Enable")).focus();
+    settle(&mut h);
+    h.key_press(eframe::egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(jobs.borrow()[0].action, Action::Enable);
+
+    let (mut h, jobs, _) = app(false);
+    h.key_press(eframe::egui::Key::Tab);
+    settle(&mut h);
+    h.key_press(eframe::egui::Key::Tab);
+    settle(&mut h);
+    h.key_press(eframe::egui::Key::Space);
+    settle(&mut h);
+    assert!(
+        !jobs.borrow().is_empty() || h.state().screen == Screen::Settings,
+        "two tabs and a space press a button"
+    );
+}
+
+#[test]
 fn the_three_claude_code_checks_are_one_row() {
     let (mut h, jobs, _) = app(false);
     click(&mut h, "Gui.Button.Enable");

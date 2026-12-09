@@ -117,12 +117,12 @@ fn visuals(p: Palette) -> Visuals {
     v.panel_fill = p.background;
     v.window_fill = p.surface;
     v.window_stroke = Stroke::new(1.0_f32, p.border);
-    v.window_corner_radius = 14.into();
-    v.menu_corner_radius = 10.into();
+    v.window_corner_radius = 8.into();
+    v.menu_corner_radius = 8.into();
     v.extreme_bg_color = p.background;
     v.hyperlink_color = p.accent;
     v.selection.bg_fill = p.accent_fill;
-    v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    v.selection.stroke = Stroke::new(2.0_f32, p.accent);
     let widgets = &mut v.widgets;
     widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     for (state, fill) in [
@@ -134,7 +134,7 @@ fn visuals(p: Palette) -> Visuals {
         state.bg_fill = fill;
         state.weak_bg_fill = fill;
         state.bg_stroke = Stroke::new(1.0_f32, p.border);
-        state.corner_radius = 8.into();
+        state.corner_radius = 4.into();
     }
     widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent);
     v
@@ -156,7 +156,7 @@ pub fn apply_style(ctx: &egui::Context) {
             style.text_styles.insert(name, FontId::proportional(size));
         }
         style.spacing.button_padding = egui::vec2(14.0, 7.0);
-        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
         style.spacing.interact_size.y = 32.0;
         style.interaction.selectable_labels = false;
     });
@@ -194,8 +194,32 @@ mod tests {
                 ("warn", p.warn),
                 ("bad", p.bad),
             ] {
-                let ratio = contrast(colour, p.surface);
-                assert!(ratio >= 4.5, "dark {}: {name} {ratio:.2}", p.dark);
+                for (base_name, base) in [("surface", p.surface), ("background", p.background)] {
+                    let ratio = contrast(colour, base);
+                    assert!(
+                        ratio >= 4.5,
+                        "dark {}: {name} on {base_name} {ratio:.2}",
+                        p.dark
+                    );
+                }
+            }
+            for (name, colour) in [("text", p.text), ("muted", p.muted)] {
+                let ratio = contrast(colour, p.raised);
+                assert!(ratio >= 4.5, "dark {}: {name} on raised {ratio:.2}", p.dark);
+            }
+            for (name, tone) in [
+                ("ok", p.ok),
+                ("warn", p.warn),
+                ("bad", p.bad),
+                ("off", p.off),
+            ] {
+                let tinted = p.surface.lerp_to_gamma(tone, 0.12);
+                let ratio = contrast(p.text, tinted);
+                assert!(
+                    ratio >= 4.5,
+                    "dark {}: text on {name} tint {ratio:.2}",
+                    p.dark
+                );
             }
             assert!(contrast(Color32::WHITE, p.accent_fill) >= 4.5);
         }

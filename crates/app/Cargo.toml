@@ -28,7 +28,7 @@ clap = { version = "4", features = ["derive"] }
 anstream = "0.6"
 anstyle = "1"
 sys-locale = "0.3"
-eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 notify-rust = "4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
@@ -41,7 +41,7 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphic
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "accesskit", "wayland", "x11"] }
 
 [build-dependencies]
 winresource = "0.1"

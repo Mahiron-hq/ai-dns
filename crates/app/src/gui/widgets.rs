@@ -1,8 +1,8 @@
 //! The few building blocks every screen is made of, so that equal things look equal.
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Layout, Mesh, Rect, Response, RichText, Sense,
-    Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align, Color32, CornerRadius, Frame, Layout, Rect, Response, RichText, Sense, Shape,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use super::theme::{Palette, palette, strong};
@@ -54,7 +54,7 @@ pub fn hidden_edges(offset: f32, view: f32, content: f32) -> (bool, bool) {
     (offset > 1.0, offset + view < content - 1.0)
 }
 
-/// A scrolling screen that darkens the edge where there is more to see.
+/// A scrolling screen; a thin line marks the edge where there is more to see.
 pub fn scrolled(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     let output = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -66,32 +66,13 @@ pub fn scrolled(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         });
     let view = output.inner_rect;
     let (above, below) = hidden_edges(output.state.offset.y, view.height(), output.content_size.y);
-    let p = palette(ui);
-    let shade = Color32::from_black_alpha(if p.dark { 150 } else { 45 });
-    let height = 28.0;
+    let line = Stroke::new(1.0_f32, palette(ui).border);
     if above {
-        let area = Rect::from_min_size(view.min, vec2(view.width(), height));
-        gradient(ui, area, shade, Color32::TRANSPARENT);
+        ui.painter().hline(view.x_range(), view.top(), line);
     }
     if below {
-        let area = Rect::from_min_max(pos2(view.left(), view.bottom() - height), view.max);
-        gradient(ui, area, Color32::TRANSPARENT, shade);
+        ui.painter().hline(view.x_range(), view.bottom(), line);
     }
-}
-
-fn gradient(ui: &Ui, area: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = Mesh::default();
-    for (corner, colour) in [
-        (area.left_top(), top),
-        (area.right_top(), top),
-        (area.right_bottom(), bottom),
-        (area.left_bottom(), bottom),
-    ] {
-        mesh.colored_vertex(corner, colour);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(Shape::mesh(mesh));
 }
 
 pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
@@ -99,7 +80,7 @@ pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(p.surface)
         .stroke(Stroke::new(1.0_f32, p.border))
-        .corner_radius(12)
+        .corner_radius(8)
         .inner_margin(16)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -156,8 +137,16 @@ fn text_row(
     // The hover background goes under the text.
     let background = ui.painter().add(Shape::Noop);
     if response.hovered() && sense.senses_click() && ui.is_enabled() {
-        let shape = Shape::rect_filled(rect.expand2(vec2(8.0, 2.0)), 8, p.raised);
+        let shape = Shape::rect_filled(rect.expand2(vec2(8.0, 2.0)), 4, p.raised);
         ui.painter().set(background, shape);
+    }
+    if response.has_focus() && sense.senses_click() {
+        ui.painter().rect_stroke(
+            rect.expand2(vec2(8.0, 2.0)),
+            4,
+            Stroke::new(2.0_f32, p.accent),
+            StrokeKind::Inside,
+        );
     }
     let top = rect.center().y - texts / 2.0;
     let height = title.size().y;
@@ -188,13 +177,8 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, description: Option<&
     let how_on = ui.ctx().animate_bool(response.id, *on);
     let radius = SWITCH.y / 2.0;
     let fill = if *on { p.accent_fill } else { p.off };
-    let outline = if response.has_focus() {
-        Stroke::new(2.0_f32, p.text)
-    } else {
-        Stroke::NONE
-    };
     ui.painter()
-        .rect(track, radius, fill, outline, StrokeKind::Outside);
+        .rect(track, radius, fill, Stroke::NONE, StrokeKind::Outside);
     let knob = pos2(
         egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
         track.center().y,
@@ -273,7 +257,7 @@ fn wide(ui: &mut Ui, label: RichText, fill: Color32, stroke: Stroke, height: f32
     let button = egui::Button::new(label)
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(10);
+        .corner_radius(4);
     // A sized widget centres its text.
     ui.add_sized(vec2(ui.available_width(), height), button)
 }
@@ -300,7 +284,7 @@ pub fn callout(ui: &mut Ui, tone: Tone, content: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(color.gamma_multiply(0.12))
         .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.55)))
-        .corner_radius(10)
+        .corner_radius(8)
         .inner_margin(12)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
