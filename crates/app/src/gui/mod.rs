@@ -1,6 +1,7 @@
 //! The window: the state with one big button, the services, settings on one page and a
 //! first-run guide.
 
+mod geometry;
 mod main_view;
 pub mod settings_view;
 #[cfg(test)]
@@ -112,6 +113,7 @@ pub struct App {
     look_every: Duration,
     new_version: Option<String>,
     update_check: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    window: geometry::Tracker,
 }
 
 impl App {
@@ -158,6 +160,7 @@ impl App {
             look_every: Duration::from_secs(2),
             new_version: None,
             update_check: None,
+            window: geometry::Tracker::new(None, MIN_SIZE, None),
             store,
         }
     }
@@ -383,6 +386,30 @@ impl App {
         });
     }
 
+    fn watch_window(&mut self, tracker: geometry::Tracker) {
+        self.window = tracker;
+    }
+
+    fn remember_the_window(&mut self, ctx: &egui::Context) {
+        let seen = ctx.input(|i| {
+            let view = i.viewport();
+            Some(geometry::Seen {
+                position: view.outer_rect?.min.into(),
+                size: view.inner_rect?.size().into(),
+                minimized: view.minimized == Some(true),
+                maximized: view.maximized == Some(true),
+            })
+        });
+        let now = std::time::Instant::now();
+        if let Some(seen) = seen {
+            self.window.observe(seen, now);
+        }
+        self.window.flush(now, false);
+        if self.window.pending() {
+            ctx.request_repaint_after(Duration::from_millis(1100));
+        }
+    }
+
     fn follow_the_window(&mut self, ctx: &egui::Context) {
         let (closing, minimized) = ctx.input(|i| {
             (
@@ -408,6 +435,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.window.flush(std::time::Instant::now(), true);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // The window can stay white until the first input event unless a few frames are drawn.
         if ctx.cumulative_pass_nr() < 3 {
@@ -420,6 +451,7 @@ impl eframe::App for App {
             self.update_check = None;
         }
         self.follow_the_window(ctx);
+        self.remember_the_window(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
@@ -470,6 +502,17 @@ fn icon() -> egui::IconData {
     }
 }
 
+fn desktop() -> Option<geometry::Desktop> {
+    #[cfg(windows)]
+    {
+        window::desktop()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Opens the main window.
 pub fn run_window() -> i32 {
     #[cfg(windows)]
@@ -495,12 +538,21 @@ pub fn run_window() -> i32 {
         .flatten()
         .is_none()
         && aidns_core::flow::load_ledger(platform.as_ref()).is_ok_and(|l| l.is_empty());
+    let window_file = geometry::Tracker::file();
+    let saved = geometry::Tracker::load(window_file.as_ref());
+    let placement = geometry::place(saved, desktop(), MIN_SIZE);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("AI-DNS")
+        .with_inner_size(placement.size)
+        .with_min_inner_size(MIN_SIZE)
+        .with_maximized(placement.maximized)
+        .with_icon(icon());
+    if let Some(position) = placement.position {
+        viewport = viewport.with_position(position);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("AI-DNS")
-            .with_inner_size([560.0, 720.0])
-            .with_min_inner_size(MIN_SIZE)
-            .with_icon(icon()),
+        viewport,
+        centered: placement.position.is_none(),
         ..Default::default()
     };
     let result = eframe::run_native(
@@ -509,6 +561,7 @@ pub fn run_window() -> i32 {
         Box::new(move |cc| {
             apply_style(&cc.egui_ctx);
             let mut app = App::new(lang, first_run);
+            app.watch_window(geometry::Tracker::new(window_file, MIN_SIZE, saved));
             if check_updates {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 let repaint = cc.egui_ctx.clone();

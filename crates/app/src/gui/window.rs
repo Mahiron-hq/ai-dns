@@ -4,10 +4,14 @@ use windows_sys::Win32::Foundation::{CloseHandle, HWND};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE,
-    SetForegroundWindow, ShowWindow, WM_CLOSE,
+    FindWindowExW, GetSystemMetrics, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE,
 };
+
+use super::geometry::Desktop;
 
 /// The file a process runs, or None when it cannot be asked.
 fn image(process: u32) -> Option<String> {
@@ -71,6 +75,26 @@ pub fn bring_to_front(title: &str) -> bool {
     true
 }
 
+/// All monitors together, in points of the system scale.
+pub fn desktop() -> Option<Desktop> {
+    // SAFETY: no preconditions.
+    let (scale, left, top, width, height) = unsafe {
+        (
+            GetDpiForSystem() as f32 / 96.0,
+            GetSystemMetrics(SM_XVIRTUALSCREEN) as f32,
+            GetSystemMetrics(SM_YVIRTUALSCREEN) as f32,
+            GetSystemMetrics(SM_CXVIRTUALSCREEN) as f32,
+            GetSystemMetrics(SM_CYVIRTUALSCREEN) as f32,
+        )
+    };
+    (scale > 0.0 && width > 0.0 && height > 0.0).then_some(Desktop {
+        left: left / scale,
+        top: top / scale,
+        width: width / scale,
+        height: height / scale,
+    })
+}
+
 /// Asks the open window to close, as its close button does.
 pub fn close(title: &str) -> bool {
     let Some(window) = find(title) else {
@@ -93,5 +117,6 @@ mod tests {
         // The taskbar's desktop window belongs to Explorer.
         assert!(!bring_to_front("Program Manager"));
         assert!(!close("Program Manager"));
+        assert!(desktop().is_some_and(|d| d.width > 0.0 && d.height > 0.0));
     }
 }
