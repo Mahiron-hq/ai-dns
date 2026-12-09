@@ -1,18 +1,22 @@
 //! The top-level actions with their exit codes.
 
+use std::net::IpAddr;
+
 use serde_json::Value;
 
 use super::apply::{Applied2, apply};
 use super::refresh;
 use super::rollback::{everything, rollback};
-use super::search::{SearchError, SearchOptions, search};
+use super::search::{Found, SearchError, SearchOptions, search};
 use super::status::{ServiceStatus, check_services};
 use super::{
     Deps, LEDGER, Outcome, SettingsState, StoreError, load_ledger, save_ledger, save_settings,
     set_aside,
 };
+use crate::evaluate::Candidate;
 use crate::hosts::HostsFile;
 use crate::ledger::{self, Change, Ledger, Record};
+use crate::plan;
 use crate::platform::MARK;
 use crate::services::{Mode, Service};
 
@@ -336,54 +340,79 @@ pub fn enable_report(
         return Outcome::Success;
     }
 
-    let before = if options.dry_run {
-        Vec::new()
-    } else {
-        refresh::addresses(deps, &found.services)
-    };
-    let problems = match apply(deps, &found, &mut ledger, options.dry_run) {
-        Applied2::Done { problems } => problems,
-        Applied2::Declined => return Outcome::Cancelled,
-        Applied2::RolledBack(_) => {
-            deps.fail("Enable.Failed", &[]);
-            return Outcome::Failure;
-        }
-    };
-    let policies = found.settings.system.browser_policies;
-    if !options.dry_run {
-        refresh::programs(deps, &found.services, &before, policies);
-    }
-    deps.step("Step.Verify");
-    if options.dry_run {
-        deps.note("Verify.DryRun", &[]);
-        return if problems == 0 {
-            Outcome::Success
+    let mut found = found;
+    let mut tried: Vec<IpAddr> = Vec::new();
+    let mut attempts = 0;
+    let (problems, required_failed, statuses) = loop {
+        attempts += 1;
+        let before = if options.dry_run {
+            Vec::new()
         } else {
-            Outcome::WithProblems
+            refresh::addresses(deps, &found.services)
         };
-    }
-    let statuses = verify(deps, &found.services, found.intercepted);
-    let mut required_failed = 0;
-    for st in &statuses {
-        let args = vec![st.name.clone(), st.verdict.describe()];
-        if st.verdict.ok {
-            if st.verdict.uncertain {
-                deps.warn("Verify.Uncertain", &args);
-            } else {
-                deps.ok("Verify.Works", &args);
+        let problems = match apply(deps, &found, &mut ledger, options.dry_run) {
+            Applied2::Done { problems } => problems,
+            Applied2::Declined => return Outcome::Cancelled,
+            Applied2::RolledBack(_) => {
+                deps.fail("Enable.Failed", &[]);
+                return Outcome::Failure;
             }
-        } else {
-            if st.mode == Mode::Required {
-                required_failed += 1;
-            }
-            deps.warn("Verify.Fails", &args);
+        };
+        let policies = found.settings.system.browser_policies;
+        if !options.dry_run {
+            refresh::programs(deps, &found.services, &before, policies);
         }
+        deps.step("Step.Verify");
+        if options.dry_run {
+            deps.note("Verify.DryRun", &[]);
+            return if problems == 0 {
+                Outcome::Success
+            } else {
+                Outcome::WithProblems
+            };
+        }
+        let statuses = verify(deps, &found.services, found.intercepted);
+        let mut required_failed = 0;
+        for st in &statuses {
+            let args = vec![st.name.clone(), st.verdict.describe()];
+            if st.verdict.ok {
+                if st.verdict.uncertain {
+                    deps.warn("Verify.Uncertain", &args);
+                } else {
+                    deps.ok("Verify.Works", &args);
+                }
+            } else {
+                if st.mode == Mode::Required {
+                    required_failed += 1;
+                }
+                deps.warn("Verify.Fails", &args);
+            }
+        }
+        if required_failed == 0
+            || attempts >= MAX_ATTEMPTS
+            || deps.interaction.cancelled()
+            || !next_plan(deps, &mut found, &mut tried)
+        {
+            break (problems, required_failed, statuses);
+        }
+    };
+    if required_failed > 0 {
+        deps.fail("Verify.RolledBack", &[]);
+        let summary = rollback(deps, &mut ledger, &everything, false, false);
+        if let Err(e) = save_ledger(deps.platform, &ledger) {
+            deps.fail("Apply.LedgerFailed", &[e.to_string()]);
+        }
+        verified.clear();
+        if !summary.clean() {
+            deps.note("Recovery.Incomplete", &[]);
+        }
+        return Outcome::Failure;
     }
-    if policies && deps.platform.capabilities().browser_policies {
+    if found.settings.system.browser_policies && deps.platform.capabilities().browser_policies {
         deps.note("Common.ManagedBrowser", &[]);
     }
     verified.clone_from(&statuses);
-    if problems == 0 && required_failed == 0 {
+    if problems == 0 {
         deps.ok(
             "Verify.Done",
             &[
@@ -393,11 +422,47 @@ pub fn enable_report(
         );
         Outcome::Success
     } else {
-        deps.warn(
-            "Common.CompletedWithIssues",
-            &[s(problems + required_failed)],
-        );
+        deps.warn("Common.CompletedWithIssues", &[s(problems)]);
         Outcome::WithProblems
+    }
+}
+
+const MAX_ATTEMPTS: usize = 3;
+
+/// The next plan to try after the required services did not open, or false when none is left.
+fn next_plan(deps: &mut Deps, found: &mut Found, tried: &mut Vec<IpAddr>) -> bool {
+    if found.plan.secondary.is_some() {
+        found.plan.secondary = None;
+        deps.warn("Retry.NoBackup", &[]);
+        return true;
+    }
+    tried.push(found.plan.primary.address);
+    let remaining: Vec<Candidate> = found
+        .candidates
+        .iter()
+        .filter(|c| !tried.contains(&c.address))
+        .cloned()
+        .collect();
+    let routes_allowed =
+        deps.platform.capabilities().per_service_routes && found.settings.system.nrpt;
+    match plan::select(
+        &remaining,
+        &found.services,
+        routes_allowed,
+        &found.settings.pinned_provider,
+    ) {
+        Some(next) if next.missing.is_empty() => {
+            deps.warn(
+                "Retry.NextResolver",
+                &[
+                    next.primary.address.to_string(),
+                    next.primary.provider.name.clone(),
+                ],
+            );
+            found.plan = next;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -608,6 +673,8 @@ mod tests {
     fn connections_to_the_old_addresses_are_closed_after_a_change() {
         let (platform, net) = working_world();
         browser(&platform);
+        net.page("9.2.2.2", "chatgpt.com", "/cdn-cgi/trace", 200, "loc=DE");
+        net.page("9.2.2.2", "chatgpt.com", "/", 200, "<html>");
         // Before: the real addresses. After enabling, ChatGPT moves to the smart DNS.
         *net.system_then.borrow_mut() = Some(addresses(&[
             ("chatgpt.com", "9.2.2.2"),
@@ -617,8 +684,7 @@ mod tests {
         let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
             enable(d, &mut state, opts())
         });
-        // The new address answers nothing here, so only the closing itself is checked.
-        assert_eq!(outcome, Outcome::WithProblems, "{:?}", reporter.events);
+        assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
         assert!(reporter.has("Common.BrowsersRefreshed"));
         assert_eq!(
             platform.state.borrow().dropped,
@@ -755,8 +821,8 @@ mod tests {
         let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
             enable(d, &mut state, opts())
         });
-        assert_eq!(outcome, Outcome::WithProblems);
-        assert!(reporter.has("Verify.Fails"));
+        assert_eq!(outcome, Outcome::Failure);
+        assert!(reporter.has("Verify.Fails") && reporter.has("Verify.RolledBack"));
 
         let empty = FakePlatform::windows(State::default());
         let (outcome, _) = with(&empty, &net, &mut Unattended::default(), |d| {
@@ -790,6 +856,48 @@ mod tests {
             enable(d, &mut state, opts())
         });
         assert_eq!(outcome, Outcome::Failure);
+    }
+
+    #[test]
+    fn a_failed_check_tries_again_without_the_backup_and_then_succeeds() {
+        let (platform, net) = working_world();
+        let mut state = load_settings(&platform);
+        net.silent_resolves.set(4);
+        let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            enable(d, &mut state, opts())
+        });
+        assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
+        assert!(reporter.has("Retry.NoBackup"));
+        assert!(!reporter.has("Verify.RolledBack"));
+        let nrpt = platform.state.borrow().nrpt.clone();
+        assert!(!nrpt.is_empty());
+        assert!(nrpt.iter().all(|rule| rule.servers.len() == 1));
+    }
+
+    #[test]
+    fn when_no_resolver_opens_the_services_everything_is_rolled_back() {
+        let (platform, net) = world();
+        let initial = platform.state.borrow().clone();
+        let mut state = load_settings(&platform);
+        let mut verified = Vec::new();
+        let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            enable_report(d, &mut state, opts(), &mut verified)
+        });
+        assert_eq!(outcome, Outcome::Failure, "{:?}", reporter.events);
+        assert!(reporter.has("Retry.NoBackup"));
+        assert!(reporter.has("Retry.NextResolver"));
+        assert!(reporter.has("Verify.RolledBack"));
+        assert!(verified.is_empty());
+        {
+            let after = platform.state.borrow();
+            assert_eq!(after.adapters, initial.adapters);
+            assert_eq!(after.nrpt, initial.nrpt);
+            assert_eq!(after.policies, initial.policies);
+        }
+        let (outcome, _) = with(&platform, &net, &mut Unattended::default(), |d| {
+            disable(d, opts())
+        });
+        assert_eq!(outcome, Outcome::Success);
     }
 
     fn run_enable(

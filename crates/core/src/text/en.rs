@@ -816,6 +816,18 @@ pub const TABLE: &[(&str, &str)] = &[
         "Enable.Failed",
         "AI-DNS is not on: the changes of this run were undone. The reason is above.",
     ),
+    (
+        "Retry.NoBackup",
+        "A required service does not open. Trying again without the backup server.",
+    ),
+    (
+        "Retry.NextResolver",
+        "A required service still does not open. Trying the next resolver: {0} ({1}).",
+    ),
+    (
+        "Verify.RolledBack",
+        "No resolver opened the required services. Your previous settings were restored.",
+    ),
     ("Status.On", "Result: AI-DNS is ON, resolver {0}."),
     ("Status.Off", "Result: AI-DNS is OFF."),
     (
