@@ -4,6 +4,24 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPOSITORY: &str = "https://github.com/Mahiron-hq/ai-dns";
 pub const RELEASES: &str = "https://github.com/Mahiron-hq/ai-dns/releases/latest";
 
+/// The folder for what belongs to the user of the window: its place and the notification icon.
+pub fn user_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("AI-DNS").join("data"))
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
+            })?;
+        Some(base.join("ai-dns"))
+    }
+}
+
 /// The provider list shipped with this build.
 pub const BUNDLED_CATALOG: &[u8] = include_bytes!("../../../catalog/providers.json");
 

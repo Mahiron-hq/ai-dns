@@ -81,6 +81,9 @@ Name: "{autoprograms}\AI-DNS"; Filename: "{app}\AI-DNS.exe"; Tasks: startmenuico
 Name: "{app}\{cm:UninstallLink}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\AI-DNS"; Filename: "{app}\AI-DNS.exe"; Tasks: desktopicon
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Mahiron-hq.AI-DNS"; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\AI-DNS.exe"; Parameters: "--tray"; Flags: nowait runhidden; Check: AppWasRunning
 Filename: "{app}\AI-DNS.exe"; Description: "{cm:LaunchProgram,AI-DNS}"; Flags: postinstall nowait skipifsilent shellexec

@@ -156,7 +156,9 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+ "windows",
  "windows-sys 0.59.0",
+ "winreg",
  "winresource",
  "zip",
 ]

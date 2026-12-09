@@ -12,5 +12,6 @@ pub mod report;
 pub mod runner;
 pub mod schedule;
 pub mod timeline;
+pub mod toast;
 pub mod tray;
 pub mod update;

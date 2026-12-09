@@ -107,11 +107,7 @@ pub fn is_on(platform: &dyn Platform) -> bool {
 }
 
 pub fn notify(title: &str, body: &str) {
-    let _ = notify_rust::Notification::new()
-        .summary(title)
-        .body(body)
-        .appname("AI-DNS")
-        .show();
+    crate::toast::show(title, body);
 }
 
 /// What the check decided.
@@ -227,7 +223,10 @@ pub fn report_check(result: CheckResult, lang: Lang) {
         CheckResult::Repaired => "Check.Repaired",
         CheckResult::StillBroken => "Check.StillBroken",
         CheckResult::Broken => "Check.Broken",
-        CheckResult::AllWork | CheckResult::NotEnabled => return,
+        CheckResult::AllWork | CheckResult::NotEnabled => {
+            crate::toast::forget_old();
+            return;
+        }
     };
     notify("AI-DNS", &text::get(lang, key));
 }

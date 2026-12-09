@@ -13,21 +13,6 @@ const TITLE_BAR: f32 = 40.0;
 const GRAB: f32 = 100.0;
 const LIMIT: f32 = 20_000.0;
 
-fn data_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("AI-DNS").join("data"))
-    }
-    #[cfg(not(windows))]
-    {
-        let base = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
-        Some(base.join("ai-dns"))
-    }
-}
-
 /// Where the window was, in points: outer position and inner size.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Geometry {
@@ -129,7 +114,7 @@ impl Tracker {
     /// The file in the program's data folder of the user. The state file of 4.0 builds that
     /// remembered a minimized window as a tiny one is removed.
     pub fn file() -> Option<PathBuf> {
-        let dir = data_dir()?;
+        let dir = crate::config::user_dir()?;
         let _ = std::fs::remove_file(dir.join("app.ron"));
         Some(dir.join(FILE))
     }
