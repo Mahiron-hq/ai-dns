@@ -64,6 +64,8 @@ pub enum Command {
     },
     /// The scheduled check: status, then a notification, or Enable when repair is switched on.
     Check,
+    #[command(hide = true)]
+    Meow,
     /// Write a diagnostic archive with personal details removed.
     Report {
         #[arg(long)]
@@ -174,6 +176,13 @@ impl Interaction for ConsoleInteraction {
     }
 }
 
+const CAT: &str = r"
+   /\_/\     ______________________
+  ( o.o )   / DNS is fine, meow~   \
+   > ^ <    \______________________/
+  /|   |\  /
+ (_|   |_)";
+
 /// Runs the command line and returns the exit code.
 pub fn main(cli: Cli) -> i32 {
     let platform = aidns_system::current();
@@ -234,6 +243,10 @@ pub fn main(cli: Cli) -> i32 {
                     ..Options::default()
                 },
             )
+        }
+        Command::Meow => {
+            println!("{CAT}");
+            return 0;
         }
         Command::Check => return crate::schedule::check(platform.as_ref(), lang),
         Command::Report { output } => {

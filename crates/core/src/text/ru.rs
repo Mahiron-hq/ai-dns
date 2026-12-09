@@ -604,6 +604,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Button.Check", "Проверить сайты"),
     ("Gui.Button.Update", "Подобрать заново"),
     ("Gui.Button.Settings", "Настройки"),
+    (
+        "Gui.Found",
+        "Поздравмяуем! Вы нашли меня. Я буду тут следить за безопасностью, не волнуйтесь, мяу~",
+    ),
     ("Gui.Button.Stop", "Остановить"),
     ("Gui.Outcome.Success", "Готово."),
     ("Gui.Outcome.Problems", "Готово, но есть замечания:"),

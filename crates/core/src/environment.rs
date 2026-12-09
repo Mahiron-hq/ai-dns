@@ -70,7 +70,7 @@ impl Environment {
     }
 }
 
-fn base_name(name: &str) -> String {
+fn stem(name: &str) -> String {
     let file = name.rsplit(['\\', '/']).next().unwrap_or(name);
     file.strip_suffix(".exe")
         .or_else(|| file.strip_suffix(".EXE"))
@@ -94,7 +94,7 @@ const BROWSERS: &[(&str, &str)] = &[
 pub fn running_browsers(processes: &[ProcessInfo]) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for p in processes {
-        let name = base_name(&p.name);
+        let name = stem(&p.name);
         if let Some((_, label)) = BROWSERS.iter().find(|(exe, _)| *exe == name)
             && !found.iter().any(|f| f == label)
         {
@@ -145,7 +145,7 @@ const DNS_PROXY: &[&str] = &[
 ];
 
 fn classify(name: &str) -> Option<ToolKind> {
-    let n = base_name(name);
+    let n = stem(name);
     match n.as_str() {
         "winws" | "winws2" | "nfqws" | "tpws" | "zapret" => Some(ToolKind::Zapret),
         "goodbyedpi" => Some(ToolKind::GoodbyeDpi),
@@ -232,7 +232,7 @@ pub fn detect_tools(processes: &[ProcessInfo], services: &[ServiceInfo]) -> Vec<
         };
         match tools
             .iter_mut()
-            .find(|t| t.kind == kind && t.name == base_name(&p.name))
+            .find(|t| t.kind == kind && t.name == stem(&p.name))
         {
             Some(t) => {
                 t.redirects_dns |= redirects_dns;
@@ -244,7 +244,7 @@ pub fn detect_tools(processes: &[ProcessInfo], services: &[ServiceInfo]) -> Vec<
             }
             None => tools.push(Tool {
                 kind,
-                name: base_name(&p.name),
+                name: stem(&p.name),
                 redirects_dns,
                 hostlists: lists,
             }),

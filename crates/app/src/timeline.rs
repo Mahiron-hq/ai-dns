@@ -50,7 +50,7 @@ impl Timeline {
         }
     }
 
-    fn erase(&mut self) {
+    fn unwrite(&mut self) {
         if self.drawn > 0 {
             let _ = write!(self.out, "\r{}\r", " ".repeat(self.drawn));
             self.drawn = 0;
@@ -63,7 +63,7 @@ impl Timeline {
             return;
         }
         if let Some((line, style)) = self.running_line(elapsed) {
-            self.erase();
+            self.unwrite();
             let _ = write!(self.out, "{style}{line}{style:#}");
             self.drawn = line.chars().count();
             let _ = self.out.flush();
@@ -102,7 +102,7 @@ impl Timeline {
         let in_step = self.running.is_some();
         match self.running {
             Some(Running::Header(_)) => self.freeze(elapsed),
-            _ => self.erase(),
+            _ => self.unwrite(),
         }
         let _ = writeln!(self.out, "{line}");
         if in_step {

@@ -253,7 +253,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
     changed
 }
 
-fn wide(ui: &mut Ui, label: RichText, fill: Color32, stroke: Stroke, height: f32) -> Response {
+fn stretched(ui: &mut Ui, label: RichText, fill: Color32, stroke: Stroke, height: f32) -> Response {
     let button = egui::Button::new(label)
         .fill(fill)
         .stroke(stroke)
@@ -267,14 +267,14 @@ pub fn primary(ui: &mut Ui, label: &str) -> Response {
     let font = strong(ui.ctx(), 17.0);
     let fill = palette(ui).accent_fill;
     let text = RichText::new(label).font(font).color(Color32::WHITE);
-    wide(ui, text, fill, Stroke::NONE, 48.0)
+    stretched(ui, text, fill, Stroke::NONE, 48.0)
 }
 
 pub fn secondary(ui: &mut Ui, label: &str) -> Response {
     let p = palette(ui);
     let font = strong(ui.ctx(), 16.0);
     let text = RichText::new(label).font(font);
-    wide(ui, text, p.raised, Stroke::new(1.0_f32, p.border), 44.0)
+    stretched(ui, text, p.raised, Stroke::new(1.0_f32, p.border), 44.0)
 }
 
 /// A message that needs to be seen, coloured by how serious it is.
@@ -316,18 +316,18 @@ pub fn status_sign(ui: &mut Ui, tone: Tone) {
             painter.circle_filled(at(0.0, 10.0), 2.4, color);
         }
         Tone::Off => {
-            arc(painter, centre, 10.0, -1.05, 4.2, line);
+            crescent(painter, centre, 10.0, -1.05, 4.2, line);
             painter.line_segment([at(0.0, -13.0), at(0.0, -2.0)], line);
         }
         Tone::Busy => {
             let turn = (ui.input(|i| i.time) * 5.0) as f32;
-            arc(painter, centre, 12.0, turn, 4.2, line);
+            crescent(painter, centre, 12.0, turn, 4.2, line);
             ui.ctx().request_repaint();
         }
     }
 }
 
-fn arc(
+fn crescent(
     painter: &egui::Painter,
     centre: egui::Pos2,
     radius: f32,

@@ -114,6 +114,7 @@ pub struct App {
     new_version: Option<String>,
     update_check: Option<std::sync::mpsc::Receiver<Option<String>>>,
     window: geometry::Tracker,
+    taps: u8,
 }
 
 impl App {
@@ -161,6 +162,7 @@ impl App {
             new_version: None,
             update_check: None,
             window: geometry::Tracker::new(None, MIN_SIZE, None),
+            taps: 0,
             store,
         }
     }
@@ -373,7 +375,13 @@ impl App {
             ui.add(egui::Image::new((logo.id(), egui::vec2(28.0, 28.0))));
             let font = theme::strong(ui.ctx(), 20.0);
             ui.label(RichText::new("AI-DNS").font(font));
-            widgets::muted(ui, crate::config::VERSION);
+            let muted = theme::palette(ui).muted;
+            let version =
+                egui::Label::new(RichText::new(crate::config::VERSION).small().color(muted))
+                    .sense(egui::Sense::click());
+            if ui.add(version).clicked() {
+                self.taps = self.taps.saturating_add(1);
+            }
             if self.screen == Screen::Main {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let button = egui::Button::new(self.t("Gui.Button.Settings"));
@@ -384,6 +392,9 @@ impl App {
                 });
             }
         });
+        if self.taps >= 5 {
+            widgets::muted(ui, &self.t("Gui.Found"));
+        }
     }
 
     fn watch_window(&mut self, tracker: geometry::Tracker) {
