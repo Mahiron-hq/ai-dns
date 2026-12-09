@@ -254,7 +254,7 @@ impl SettingsView {
         widgets::card(ui, |ui| changed |= self.window_settings(ui, lang));
 
         widgets::section(ui, &t("Gui.Settings.AutoCheck"));
-        widgets::card(ui, |ui| changed |= self.check_settings(ui, lang));
+        widgets::card(ui, |ui| changed |= self.look_over_settings(ui, lang));
 
         widgets::section(ui, &t("Gui.Settings.General"));
         widgets::card(ui, |ui| {
@@ -338,7 +338,7 @@ impl SettingsView {
         changed
     }
 
-    fn check_settings(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
+    fn look_over_settings(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
         let t = |key: &str| text::get(lang, key);
         let hint = t(if self.autostart.is_some() {
             "Gui.Settings.AutoCheckHint"

@@ -77,7 +77,7 @@ fn steps_of(action: Action) -> usize {
 }
 
 impl App {
-    fn headline(&self) -> Headline {
+    fn masthead(&self) -> Headline {
         let make = |tone, title: String, body: String| Headline { tone, title, body };
         if let Some(job) = &self.job {
             let key = match job.action {
@@ -150,9 +150,9 @@ impl App {
             && status.is_some_and(|s| s.applied.is_none() && s.owned_changes > 0);
         let busy = self.job.is_some();
 
-        let headline = self.headline();
+        let masthead = self.masthead();
         widgets::card(ui, |ui| {
-            self.state_card(ui, &headline);
+            self.state_card(ui, &masthead);
             ui.add_space(8.0);
             if busy {
                 self.progress(ui);
@@ -242,18 +242,18 @@ impl App {
         }
     }
 
-    fn state_card(&self, ui: &mut egui::Ui, headline: &Headline) {
+    fn state_card(&self, ui: &mut egui::Ui, masthead: &Headline) {
         ui.horizontal_top(|ui| {
-            widgets::status_sign(ui, headline.tone);
+            widgets::status_sign(ui, masthead.tone);
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let font = strong(ui.ctx(), 22.0);
-                ui.add(egui::Label::new(RichText::new(&headline.title).font(font)).wrap());
-                if !headline.body.is_empty() {
+                ui.add(egui::Label::new(RichText::new(&masthead.title).font(font)).wrap());
+                if !masthead.body.is_empty() {
                     let color = palette(ui).muted;
-                    ui.add(egui::Label::new(RichText::new(&headline.body).color(color)).wrap());
+                    ui.add(egui::Label::new(RichText::new(&masthead.body).color(color)).wrap());
                 }
             });
         });

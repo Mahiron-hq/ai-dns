@@ -79,7 +79,7 @@ pub fn strong(ctx: &egui::Context, size: f32) -> FontId {
 }
 
 /// The system's own interface font where there is one: it reads far better than the built-in.
-fn fonts(folder: Option<std::path::PathBuf>) -> FontDefinitions {
+fn typefaces(folder: Option<std::path::PathBuf>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let load = |file: &str| std::fs::read(folder.as_ref()?.join(file)).ok();
     if let Some(regular) = load("segoeui.ttf") {
@@ -142,7 +142,7 @@ fn visuals(p: Palette) -> Visuals {
 
 pub fn apply_style(ctx: &egui::Context) {
     let folder = std::env::var_os("WINDIR").map(|w| std::path::PathBuf::from(w).join("Fonts"));
-    ctx.set_fonts(fonts(folder));
+    ctx.set_fonts(typefaces(folder));
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(SEMIBOLD), true));
     ctx.set_visuals_of(Theme::Dark, visuals(DARK));
     ctx.set_visuals_of(Theme::Light, visuals(LIGHT));
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn a_missing_system_font_leaves_the_built_in_one() {
-        let without = fonts(None);
+        let without = typefaces(None);
         let family = FontFamily::Name(SEMIBOLD.into());
         assert_eq!(
             without.families[&family],
@@ -236,7 +236,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("segoeui.ttf"), b"x").unwrap();
         std::fs::write(folder.path().join("seguisb.ttf"), b"x").unwrap();
-        let with = fonts(Some(folder.path().into()));
+        let with = typefaces(Some(folder.path().into()));
         assert_eq!(with.families[&family][0], "system-semibold");
         assert_eq!(with.families[&FontFamily::Proportional][0], "system");
     }

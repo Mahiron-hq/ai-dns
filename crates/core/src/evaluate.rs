@@ -188,7 +188,7 @@ fn error_text(probe: &HttpsResult) -> String {
 }
 
 /// Checks that every probe of one address at least produced an HTTP answer.
-fn transport_verdict(address: IpAddr, results: &[Option<&HttpsResult>]) -> Option<Verdict> {
+fn wire_verdict(address: IpAddr, results: &[Option<&HttpsResult>]) -> Option<Verdict> {
     for r in results {
         let Some(r) = r else {
             return Some(Verdict::fail(Reason::NotChecked));
@@ -244,7 +244,7 @@ fn judge_address(
         .iter()
         .map(|c| context.result(address, service, c))
         .collect();
-    if let Some(v) = transport_verdict(address, &results) {
+    if let Some(v) = wire_verdict(address, &results) {
         return v;
     }
     let all: Vec<&HttpsResult> = results.into_iter().flatten().collect();

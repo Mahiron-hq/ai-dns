@@ -50,7 +50,7 @@ pub struct Seen {
 }
 
 impl Geometry {
-    fn usable(&self, min: [f32; 2]) -> bool {
+    fn roomy_enough(&self, min: [f32; 2]) -> bool {
         [self.x, self.y, self.width, self.height]
             .iter()
             .all(|v| v.is_finite() && v.abs() < LIMIT)
@@ -62,7 +62,7 @@ impl Geometry {
 /// The size and position to open with: what was saved when it still fits the desktop, else the
 /// default size in the middle of the screen.
 pub fn place(saved: Option<Geometry>, desktop: Option<Desktop>, min: [f32; 2]) -> Placement {
-    let saved = saved.filter(|g| g.usable(min));
+    let saved = saved.filter(|g| g.roomy_enough(min));
     let wanted = saved.map_or(DEFAULT_SIZE, |g| [g.width, g.height]);
     let fit = |value: f32, floor: f32, room: Option<f32>| match room {
         Some(room) => value.min(room).max(floor),
@@ -143,7 +143,7 @@ impl Tracker {
             next.width = seen.size[0];
             next.height = seen.size[1];
         }
-        if !next.usable(self.min) || Some(next) == self.current {
+        if !next.roomy_enough(self.min) || Some(next) == self.current {
             return;
         }
         self.current = Some(next);

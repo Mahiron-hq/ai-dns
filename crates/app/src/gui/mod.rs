@@ -49,7 +49,7 @@ enum WindowStep {
     Nothing,
 }
 
-fn window_step(
+fn window_shuffle(
     close_requested: bool,
     minimized: bool,
     minimize_to_tray: bool,
@@ -401,7 +401,7 @@ impl App {
         self.window = tracker;
     }
 
-    fn remember_the_window(&mut self, ctx: &egui::Context) {
+    fn jot_down_the_window(&mut self, ctx: &egui::Context) {
         let seen = ctx.input(|i| {
             let view = i.viewport();
             Some(geometry::Seen {
@@ -431,7 +431,7 @@ impl App {
         // There is no icon to go to where autostart is unknown.
         let to_tray = self.autostart.is_some() && self.settings.state.settings.minimize_to_tray;
         let running = self.job.as_ref().map(|j| j.action);
-        match window_step(closing, minimized, to_tray, running) {
+        match window_shuffle(closing, minimized, to_tray, running) {
             WindowStep::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             WindowStep::Refuse => {
                 self.close_refused = true;
@@ -462,7 +462,7 @@ impl eframe::App for App {
             self.update_check = None;
         }
         self.follow_the_window(ctx);
-        self.remember_the_window(ctx);
+        self.jot_down_the_window(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
@@ -638,7 +638,7 @@ mod tests {
             (false, false, true, None, Nothing),
         ] {
             assert_eq!(
-                window_step(closing, minimized, to_tray, running),
+                window_shuffle(closing, minimized, to_tray, running),
                 expected,
                 "{closing} {minimized} {to_tray} {running:?}"
             );

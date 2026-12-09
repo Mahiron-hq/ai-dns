@@ -391,7 +391,7 @@ pub fn enable_report(
         if required_failed == 0
             || attempts >= MAX_ATTEMPTS
             || deps.interaction.cancelled()
-            || !next_plan(deps, &mut found, &mut tried)
+            || !try_next_door(deps, &mut found, &mut tried)
         {
             break (problems, required_failed, statuses);
         }
@@ -430,7 +430,7 @@ pub fn enable_report(
 const MAX_ATTEMPTS: usize = 3;
 
 /// The next plan to try after the required services did not open, or false when none is left.
-fn next_plan(deps: &mut Deps, found: &mut Found, tried: &mut Vec<IpAddr>) -> bool {
+fn try_next_door(deps: &mut Deps, found: &mut Found, tried: &mut Vec<IpAddr>) -> bool {
     if found.plan.secondary.is_some() {
         found.plan.secondary = None;
         deps.warn("Retry.NoBackup", &[]);

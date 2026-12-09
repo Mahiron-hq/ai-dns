@@ -40,7 +40,7 @@ impl Timeline {
         text::format(self.lang, "Gui.Time.Seconds", &[value])
     }
 
-    fn running_line(&self, elapsed: Duration) -> Option<(String, Style)> {
+    fn ticking_line(&self, elapsed: Duration) -> Option<(String, Style)> {
         let clock = self.seconds(elapsed);
         let bold = Style::new().fg_color(Some(AnsiColor::Cyan.into())).bold();
         let dim = Style::new().fg_color(Some(AnsiColor::BrightBlack.into()));
@@ -62,7 +62,7 @@ impl Timeline {
         if !self.rewrites {
             return;
         }
-        if let Some((line, style)) = self.running_line(elapsed) {
+        if let Some((line, style)) = self.ticking_line(elapsed) {
             self.unwrite();
             let _ = write!(self.out, "{style}{line}{style:#}");
             self.drawn = line.chars().count();
@@ -88,7 +88,7 @@ impl Timeline {
         self.running = Some(Running::Header(title.to_string()));
         if self.rewrites {
             self.tick(elapsed);
-        } else if let Some((line, style)) = self.running_line(elapsed) {
+        } else if let Some((line, style)) = self.ticking_line(elapsed) {
             let _ = writeln!(self.out, "{style}{line}{style:#}");
         }
     }

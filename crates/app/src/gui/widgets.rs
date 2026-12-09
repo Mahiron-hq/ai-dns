@@ -108,7 +108,7 @@ pub fn divider(ui: &mut Ui) {
 }
 
 /// A title with a line of explanation under it, leaving `trailing` points free on the right.
-fn text_row(
+fn caption_row(
     ui: &mut Ui,
     title: &str,
     description: Option<&str>,
@@ -161,7 +161,7 @@ fn text_row(
 
 /// A setting that is on or off; the whole row can be clicked.
 pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, description: Option<&str>) -> Response {
-    let (_, mut response, place) = text_row(ui, title, description, SWITCH.x, Sense::click());
+    let (_, mut response, place) = caption_row(ui, title, description, SWITCH.x, Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -190,7 +190,7 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, description: Option<&
 
 /// A row that leads somewhere or starts something.
 pub fn action_row(ui: &mut Ui, title: &str, description: Option<&str>) -> Response {
-    let (_, response, place) = text_row(ui, title, description, 16.0, Sense::click());
+    let (_, response, place) = caption_row(ui, title, description, 16.0, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(WidgetType::Button, enabled, title);
@@ -222,7 +222,7 @@ pub fn control_row<R>(
     width: f32,
     control: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let (_, _, place) = text_row(ui, title, description, width, Sense::hover());
+    let (_, _, place) = caption_row(ui, title, description, width, Sense::hover());
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(place)

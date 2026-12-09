@@ -20,7 +20,7 @@ pub struct LogFile {
     trace: bool,
 }
 
-fn is_ours(path: &Path, action: &str) -> bool {
+fn bears_our_mark(path: &Path, action: &str) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
@@ -48,7 +48,7 @@ pub fn prune(dir: &Path, action: &str, keep: usize) {
     let mut ours: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| is_ours(p, action))
+        .filter(|p| bears_our_mark(p, action))
         .collect();
     ours.sort();
     let excess = ours.len().saturating_sub(keep);
