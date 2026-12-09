@@ -14,6 +14,8 @@ use aidns_system::windows::WindowsPlatform;
 const ZONE: &str = ".aidns-test.invalid";
 const MARK: &str = "AIDNS-TEST";
 
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Responder {
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
@@ -115,6 +117,9 @@ fn lookups(
 #[test]
 #[ignore = "adds a name rule and answers on 127.0.0.1:53; needs administrator rights"]
 fn windows_asks_the_rule_servers_and_forgets_them_after_removal() {
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let platform = WindowsPlatform::new();
     let network = LiveNetwork::system().unwrap();
     let proxy = Responder::start("127.0.0.1", [203, 0, 113, 9]);
@@ -149,6 +154,9 @@ fn windows_asks_the_rule_servers_and_forgets_them_after_removal() {
 #[test]
 #[ignore = "adds a name rule and answers on 127.0.0.1:53 and 127.0.0.2:53; needs administrator rights"]
 fn a_second_server_in_a_rule_can_answer_instead_of_the_first() {
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let platform = WindowsPlatform::new();
     let network = LiveNetwork::system().unwrap();
     let first = Responder::start("127.0.0.1", [203, 0, 113, 9]);
