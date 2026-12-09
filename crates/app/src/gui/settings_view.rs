@@ -148,14 +148,31 @@ impl SettingsView {
             .into_iter()
             .filter(|s| !web_only || s.group == services::Group::Web)
             .collect();
+        let is_code = |s: &services::Service| s.id.starts_with("code-");
+        let code_ids: Vec<String> = table
+            .iter()
+            .filter(|s| is_code(s))
+            .map(|s| s.id.clone())
+            .collect();
+        let mut code_shown = false;
         for service in table.iter().filter(|s| s.group != services::Group::Custom) {
-            let name = text::get(lang, &service.name);
+            let (title, ids) = if is_code(service) {
+                if code_shown {
+                    continue;
+                }
+                code_shown = true;
+                (text::get(lang, "Service.code"), code_ids.clone())
+            } else {
+                (text::get(lang, &service.name), vec![service.id.clone()])
+            };
             let mut mode = service.mode;
-            widgets::control_row(ui, &name, None, MODE_WIDTH, |ui| {
-                mode_choice(ui, lang, &service.id, &mut mode);
+            widgets::control_row(ui, &title, None, MODE_WIDTH, |ui| {
+                mode_choice(ui, lang, &ids[0], &mut mode);
             });
             if mode != service.mode {
-                self.state.settings.set_mode(&service.id, mode);
+                for id in &ids {
+                    self.state.settings.set_mode(id, mode);
+                }
                 changed = true;
             }
         }

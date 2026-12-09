@@ -773,6 +773,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Service.openai-api", "OpenAI API"),
     ("Service.anthropic-api", "Anthropic API (Claude Code)"),
     ("Service.gemini-api", "Gemini API"),
+    ("Service.code", "Claude Code"),
     ("Service.code-login", "Claude Code: sign-in"),
     ("Service.code-site", "Claude Code: claude.com"),
     ("Service.code-updates", "Claude Code: updates"),

@@ -1,8 +1,8 @@
 pub const TABLE: &[(&str, &str)] = &[
     ("Trace", "{0}"),
-    ("Mode.Required", "нужен обязательно"),
-    ("Mode.Preferred", "по возможности"),
-    ("Mode.Off", "не нужен"),
+    ("Mode.Required", "обязательно"),
+    ("Mode.Preferred", "желательно"),
+    ("Mode.Off", "не проверяется"),
     ("Step.Prepare", "Подготовка"),
     ("Step.Catalog", "Загрузка списка серверов"),
     (
@@ -123,7 +123,7 @@ pub const TABLE: &[(&str, &str)] = &[
         "{0} не открывается ни через один сервер; чаще всего: {1}",
     ),
     ("Required.Removed", "Убрано из проверок."),
-    ("Required.MadeOptional", "Теперь «по возможности»."),
+    ("Required.MadeOptional", "Теперь «желательно»."),
     (
         "Plan.NoneWorks",
         "Ни один сервер не открывает проверяемые сайты. Ничего не изменено.",
@@ -433,7 +433,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Ask.Required",
-        "Ни один сервер не открывает {0}.\n  1  убрать из проверок\n  2  оставить «по возможности» и продолжить\n  3  остановиться",
+        "Ни один сервер не открывает {0}.\n  1  убрать из проверок\n  2  оставить «желательно» и продолжить\n  3  остановиться",
     ),
     (
         "Ask.Hosts",
@@ -627,7 +627,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Ask.RequiredRemove", "Не проверять его"),
     (
         "Gui.Ask.RequiredOptional",
-        "Оставить «по возможности» и продолжить",
+        "Оставить «желательно» и продолжить",
     ),
     ("Gui.Ask.Stop", "Остановиться"),
     ("Gui.Ask.HostsTitle", "Ваш файл hosts"),
@@ -654,7 +654,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Guide.Title1", "Какие сервисы нужны?"),
     (
         "Gui.Guide.Text1",
-        "«Нужен обязательно»: сервер без этого сервиса не подойдёт. «По возможности»: учитывается при выборе. Это можно изменить позже в настройках.",
+        "«Обязательно»: сервер без этого сервиса не подойдёт. «Желательно»: учитывается при выборе. Это можно изменить позже в настройках.",
     ),
     ("Gui.Guide.Title2", "Готово"),
     (
@@ -664,9 +664,9 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Guide.Back", "Назад"),
     ("Gui.Guide.Next", "Далее"),
     ("Gui.Guide.Later", "Позже"),
-    ("Gui.Mode.Required", "Нужен обязательно"),
-    ("Gui.Mode.Preferred", "По возможности"),
-    ("Gui.Mode.Off", "Не нужен"),
+    ("Gui.Mode.Required", "Обязательно"),
+    ("Gui.Mode.Preferred", "Желательно"),
+    ("Gui.Mode.Off", "Не проверять"),
     ("Gui.Settings.Saved", "Сохранено."),
     ("Gui.Settings.Back", "‹ Назад"),
     ("Gui.Settings.Advanced", "Дополнительно"),
@@ -677,7 +677,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.Services", "Сервисы"),
     (
         "Gui.Settings.ServicesHint",
-        "«Нужен обязательно»: сервер без этого сервиса не подойдёт. «По возможности»: учитывается при выборе.",
+        "«Обязательно»: сервер без этого сервиса не подойдёт. «Желательно»: учитывается при выборе.",
     ),
     ("Gui.Settings.Language", "Язык"),
     ("Gui.Language.Auto", "Как в системе"),
@@ -770,6 +770,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Service.openai-api", "OpenAI API"),
     ("Service.anthropic-api", "Anthropic API (Claude Code)"),
     ("Service.gemini-api", "Gemini API"),
+    ("Service.code", "Claude Code"),
     ("Service.code-login", "Claude Code: вход"),
     ("Service.code-site", "Claude Code: claude.com"),
     ("Service.code-updates", "Claude Code: обновления"),

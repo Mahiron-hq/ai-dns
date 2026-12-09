@@ -303,7 +303,7 @@ mod tests {
         );
         assert_eq!(
             format(Lang::Ru, "Status.Works", &args),
-            "ChatGPT (нужен обязательно): работает, регион DE"
+            "ChatGPT (обязательно): работает, регион DE"
         );
         let unreachable = ["Verdict.Unreachable|9.9.9.9|ProbeError.ConnectTimeout|SYN".to_string()];
         assert_eq!(

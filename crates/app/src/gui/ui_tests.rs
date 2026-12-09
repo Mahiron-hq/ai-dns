@@ -104,6 +104,37 @@ fn the_guide_saves_choices_and_starts() {
 }
 
 #[test]
+fn the_three_claude_code_checks_are_one_row() {
+    let (mut h, jobs, _) = app(false);
+    click(&mut h, "Gui.Button.Enable");
+    let mut shown = status(true);
+    shown.services.extend([
+        service("code-login", Mode::Required, true, false),
+        service("code-site", Mode::Required, false, false),
+        service("code-updates", Mode::Required, true, false),
+    ]);
+    shown.required_failing = 1;
+    send(&mut h, &jobs, done(Outcome::Success, Some(shown)));
+    assert!(has(
+        &h,
+        &format!("Claude Code: {}", en("Gui.Service.Closed"))
+    ));
+    assert!(!has(&h, "Claude Code: claude.com"));
+
+    let mut working = status(true);
+    working.services.extend([
+        service("code-login", Mode::Required, true, false),
+        service("code-site", Mode::Required, true, true),
+    ]);
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(working)));
+    assert!(has(
+        &h,
+        &format!("Claude Code: {}", en("Gui.Service.Uncertain"))
+    ));
+}
+
+#[test]
 fn a_run_shows_progress_questions_and_the_result() {
     let (mut h, jobs, _) = app(false);
     assert!(has(&h, &en("Gui.Card.Unknown")));

@@ -36,6 +36,37 @@ fn service_state(service: &ServiceStatus) -> ServiceState {
     }
 }
 
+/// The three Claude Code checks are shown as one row: it opens only when all three do.
+fn grouped(services: &[ServiceStatus]) -> Vec<ServiceStatus> {
+    let is_code = |s: &ServiceStatus| s.id.starts_with("code-");
+    let mut rows: Vec<ServiceStatus> = services.iter().filter(|s| !is_code(s)).cloned().collect();
+    let parts: Vec<&ServiceStatus> = services.iter().filter(|s| is_code(s)).collect();
+    if let Some(first) = parts.first() {
+        let mut row = (*first).clone();
+        row.id = "code".into();
+        row.name = "Service.code".into();
+        row.mode = if parts.iter().any(|s| s.mode == Mode::Required) {
+            Mode::Required
+        } else {
+            parts
+                .iter()
+                .map(|s| s.mode)
+                .find(|m| *m != Mode::Off)
+                .unwrap_or(Mode::Off)
+        };
+        if let Some(bad) = parts.iter().find(|s| !s.verdict.ok && s.mode != Mode::Off) {
+            row.verdict = bad.verdict.clone();
+        } else {
+            row.verdict.uncertain = parts
+                .iter()
+                .any(|s| s.verdict.uncertain && s.mode != Mode::Off);
+            row.verdict.ok = true;
+        }
+        rows.push(row);
+    }
+    rows
+}
+
 /// How many steps an action reports, for the progress bar.
 fn steps_of(action: Action) -> usize {
     match action {
@@ -83,8 +114,7 @@ impl App {
                 self.t("Gui.Card.DisturbedHint"),
             ),
             s if s.required_failing > 0 => {
-                let failing: Vec<String> = s
-                    .services
+                let failing: Vec<String> = grouped(&s.services)
                     .iter()
                     .filter(|x| !x.verdict.ok && x.mode == Mode::Required)
                     .map(|x| text::get(self.lang, &x.name))
@@ -300,11 +330,8 @@ impl App {
 
     fn services_card(&self, ui: &mut egui::Ui) {
         let Some(status) = &self.status else { return };
-        let shown: Vec<&ServiceStatus> = status
-            .services
-            .iter()
-            .filter(|s| s.mode != Mode::Off)
-            .collect();
+        let rows = grouped(&status.services);
+        let shown: Vec<&ServiceStatus> = rows.iter().filter(|s| s.mode != Mode::Off).collect();
         if shown.is_empty() {
             return;
         }
