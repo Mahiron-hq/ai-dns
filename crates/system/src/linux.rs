@@ -79,6 +79,7 @@ pub fn parse_default_routes(text: &str, v6: bool) -> Vec<Route> {
                 adapter_id: device.to_string(),
                 metric,
                 v6,
+                ..Route::default()
             })
         })
         .collect()
@@ -387,12 +388,12 @@ mod tests {
                 Route {
                     adapter_id: "eth0".into(),
                     metric: 100,
-                    v6: false
+                    ..Route::default()
                 },
                 Route {
                     adapter_id: "wg0".into(),
                     metric: 0,
-                    v6: false
+                    ..Route::default()
                 }
             ]
         );

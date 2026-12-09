@@ -17,12 +17,32 @@ use aidns_core::platform::{
 use serde_json::{Value, json};
 use winreg::RegKey;
 use winreg::enums::{
-    HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, KEY_WRITE, REG_DWORD, REG_EXPAND_SZ, REG_SZ,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, KEY_WRITE, REG_DWORD,
+    REG_EXPAND_SZ, REG_SZ,
 };
 
 use crate::{files, iso_time, unix_now};
 
 const HKLM: &str = "HKLM:\\";
+const INTERNET_SETTINGS: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+
+/// The first proxy of a ProxyServer value that runs on this computer.
+fn local_proxy_address(value: &str) -> Option<String> {
+    value
+        .split(';')
+        .map(|part| part.split_once('=').map_or(part, |(_, address)| address))
+        .map(|address| {
+            address
+                .trim()
+                .trim_start_matches("http://")
+                .trim_start_matches("socks5://")
+        })
+        .find(|address| {
+            let host = address.rsplit_once(':').map_or(*address, |(h, _)| h);
+            matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+        })
+        .map(str::to_string)
+}
 const SERVICE_PATTERNS: &[&str] = &[
     "zapret",
     "winws",
@@ -423,6 +443,17 @@ impl Platform for WindowsPlatform {
         native::default_routes()
     }
 
+    fn local_proxy(&self) -> Option<String> {
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(INTERNET_SETTINGS, KEY_READ)
+            .ok()?;
+        if key.get_value::<u32, _>("ProxyEnable").ok()? == 0 {
+            return None;
+        }
+        let server: String = key.get_value("ProxyServer").ok()?;
+        local_proxy_address(&server)
+    }
+
     fn data_dir(&self) -> PathBuf {
         self.program_data.join("AI-DNS")
     }
@@ -578,6 +609,24 @@ mod tests {
         let alive = stream.write_all(b"x").is_ok() && stream.read(&mut [0; 1]).is_ok();
         assert!(!alive, "the connection is still open");
         p.refresh_policies().unwrap();
+    }
+
+    #[test]
+    fn only_a_proxy_on_this_computer_counts() {
+        assert_eq!(
+            local_proxy_address("127.0.0.1:10808").as_deref(),
+            Some("127.0.0.1:10808")
+        );
+        assert_eq!(
+            local_proxy_address("http=localhost:8080;https=localhost:8080").as_deref(),
+            Some("localhost:8080")
+        );
+        assert_eq!(
+            local_proxy_address("socks=127.0.0.1:1080").as_deref(),
+            Some("127.0.0.1:1080")
+        );
+        assert_eq!(local_proxy_address("proxy.corp.example:3128"), None);
+        assert_eq!(local_proxy_address(""), None);
     }
 
     #[test]

@@ -34,6 +34,8 @@ pub struct NativeAdapter {
     pub gateway_v6: bool,
     pub dns: Vec<IpAddr>,
     pub ipv6_bound: bool,
+    pub ipv4_metric: u32,
+    pub ipv6_metric: u32,
 }
 
 /// Reads a socket address the API hands out.
@@ -156,6 +158,8 @@ pub fn adapters() -> SysResult<Vec<NativeAdapter>> {
                 gateway_v6,
                 dns,
                 ipv6_bound: a.Ipv6IfIndex != 0,
+                ipv4_metric: a.Ipv4Metric,
+                ipv6_metric: a.Ipv6Metric,
             });
             current = a.Next;
         }
@@ -179,10 +183,11 @@ pub fn default_routes() -> SysResult<Vec<Route>> {
         let count = (*table).NumEntries as usize;
         let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), count);
         for row in rows {
-            if row.DestinationPrefix.PrefixLength != 0 {
+            let v6 = row.DestinationPrefix.Prefix.si_family == AF_INET6;
+            let prefix = row.DestinationPrefix.PrefixLength;
+            if prefix > 1 || (prefix == 1 && v6) {
                 continue;
             }
-            let v6 = row.DestinationPrefix.Prefix.si_family == AF_INET6;
             let owner = adapters.iter().find(|a| {
                 if v6 {
                     a.ipv6_index == row.InterfaceIndex
@@ -194,6 +199,8 @@ pub fn default_routes() -> SysResult<Vec<Route>> {
                 routes.push(Route {
                     adapter_id: a.guid.clone(),
                     metric: row.Metric,
+                    interface_metric: if v6 { a.ipv6_metric } else { a.ipv4_metric },
+                    prefix,
                     v6,
                 });
             }

@@ -89,8 +89,19 @@ pub struct ServiceInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Route {
     pub adapter_id: String,
+    /// The metric of the route itself.
     pub metric: u32,
+    /// The metric of the interface; Windows adds it to the route metric.
+    pub interface_metric: u32,
+    /// 0 for a default route, 1 for the two halves some tunnels use instead.
+    pub prefix: u8,
     pub v6: bool,
+}
+
+impl Route {
+    pub fn effective_metric(&self) -> u64 {
+        u64::from(self.metric) + u64::from(self.interface_metric)
+    }
 }
 
 pub trait Platform {
@@ -143,6 +154,10 @@ pub trait Platform {
     fn processes(&self) -> SysResult<Vec<ProcessInfo>>;
     fn services(&self) -> SysResult<Vec<ServiceInfo>>;
     fn default_routes(&self) -> SysResult<Vec<Route>>;
+    /// The proxy of the system when it is a program on this computer, such as "127.0.0.1:10808".
+    fn local_proxy(&self) -> Option<String> {
+        None
+    }
     fn data_dir(&self) -> PathBuf;
     /// Where settings.json lives: next to the data on Windows, in /etc on Linux.
     fn settings_path(&self) -> String;
@@ -174,6 +189,7 @@ pub mod fake {
         pub processes: Vec<ProcessInfo>,
         pub services: Vec<ServiceInfo>,
         pub routes: Vec<Route>,
+        pub proxy: Option<String>,
         pub flushes: u32,
         pub reloads: u32,
         /// Operation names that fail, such as "set_static_dns" or "add_nrpt".
@@ -443,6 +459,9 @@ pub mod fake {
         fn default_routes(&self) -> SysResult<Vec<Route>> {
             self.call("default_routes")?;
             Ok(self.state.borrow().routes.clone())
+        }
+        fn local_proxy(&self) -> Option<String> {
+            self.state.borrow().proxy.clone()
         }
         fn data_dir(&self) -> PathBuf {
             PathBuf::from("data")

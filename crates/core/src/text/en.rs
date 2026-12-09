@@ -42,7 +42,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Env.Vpn",
-        "VPN client {0} is running. While it is connected, traffic may bypass the smart DNS.",
+        "VPN client {0} is running; it affects DNS only while it is connected.",
     ),
     (
         "Env.DnsProxy",
@@ -54,7 +54,11 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Env.Tunnel",
-        "All traffic goes through \"{0}\" (a VPN tunnel); the smart DNS may not be needed while it is on.",
+        "A VPN is connected: traffic goes through \"{0}\", so sites open through it. AI-DNS is usually not needed now, but you can turn it on.",
+    ),
+    (
+        "Env.Proxy",
+        "The system uses a proxy on this computer ({0}): browsers go through it, so the smart DNS does not affect them.",
     ),
     (
         "Env.LocalDns",

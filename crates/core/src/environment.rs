@@ -35,6 +35,8 @@ pub struct Environment {
     pub tools: Vec<Tool>,
     /// The adapter the default route goes through when it is a VPN or tunnel.
     pub tunnel_default_route: Option<String>,
+    /// The system proxy is a program on this computer, so browsers do not use DNS of their own.
+    pub local_proxy: Option<String>,
     /// An adapter uses a DNS server on this computer (a local filtering or encrypting proxy).
     pub local_dns: Option<String>,
     /// Hostlists of DPI tools that contain domains of the checked services: (file, domains).
@@ -298,12 +300,18 @@ pub fn hostlist_matches(content: &[u8], domains: &[String]) -> Vec<String> {
     found
 }
 
-/// The adapter carrying the default route, when it is a tunnel.
+/// The adapter that carries the traffic of the internet, when it is a tunnel: the owner of the
+/// two half routes some tunnels add, else the default route with the lowest total metric.
 pub fn tunnel_route(routes: &[Route], adapters: &[Adapter]) -> Option<String> {
-    let best = routes.iter().filter(|r| !r.v6).min_by_key(|r| r.metric)?;
+    let ipv4 = || routes.iter().filter(|r| !r.v6);
+    let carrier = ipv4().find(|r| r.prefix == 1).or_else(|| {
+        ipv4()
+            .filter(|r| r.prefix == 0)
+            .min_by_key(|r| r.effective_metric())
+    })?;
     adapters
         .iter()
-        .find(|a| a.id == best.adapter_id && a.virtual_adapter)
+        .find(|a| a.id == carrier.adapter_id && a.virtual_adapter)
         .map(|a| a.name.clone())
 }
 
@@ -514,17 +522,18 @@ mod tests {
             Route {
                 adapter_id: "wifi".into(),
                 metric: 25,
-                v6: false,
+                ..Route::default()
             },
             Route {
                 adapter_id: "tun".into(),
                 metric: 5,
-                v6: false,
+                ..Route::default()
             },
             Route {
                 adapter_id: "wifi".into(),
                 metric: 1,
                 v6: true,
+                ..Route::default()
             },
         ];
         assert_eq!(
@@ -533,6 +542,34 @@ mod tests {
         );
         assert_eq!(tunnel_route(&routes[..1], &adapters), None);
         assert_eq!(tunnel_route(&[], &adapters), None);
+
+        let route = |id: &str, metric: u32, interface_metric: u32, prefix: u8| Route {
+            adapter_id: id.into(),
+            metric,
+            interface_metric,
+            prefix,
+            v6: false,
+        };
+        let by_interface_metric = vec![route("wifi", 0, 55, 0), route("tun", 0, 0, 0)];
+        assert_eq!(
+            tunnel_route(&by_interface_metric, &adapters).as_deref(),
+            Some("tun-name"),
+            "the interface metric counts"
+        );
+        let idle_tunnel = vec![route("wifi", 0, 55, 0), route("tun", 0, 9000, 0)];
+        assert_eq!(tunnel_route(&idle_tunnel, &adapters), None);
+        let halves = vec![
+            route("wifi", 0, 25, 0),
+            route("tun", 0, 5, 1),
+            route("tun", 0, 5, 1),
+        ];
+        assert_eq!(
+            tunnel_route(&halves, &adapters).as_deref(),
+            Some("tun-name"),
+            "two half routes beat the default route"
+        );
+        let physical_halves = vec![route("tun", 0, 1, 0), route("wifi", 0, 25, 1)];
+        assert_eq!(tunnel_route(&physical_halves, &adapters), None);
         assert_eq!(local_dns(&adapters).as_deref(), Some("eth-name"));
         assert_eq!(local_dns(&adapters[..2]), None);
         assert!(is_virtual_adapter("Happ", "Wintun Userspace Tunnel"));

@@ -133,6 +133,7 @@ pub fn read_environment(
         tools: environment::detect_tools(&processes, &services_list),
         tunnel_default_route: environment::tunnel_route(&routes, adapters),
         local_dns: environment::local_dns(adapters),
+        local_proxy: deps.platform.local_proxy(),
         hostlist_overlap: Vec::new(),
     };
     let namespaces: Vec<String> = services
@@ -166,7 +167,12 @@ pub fn read_environment(
         }
     }
     for (key, names) in grouped {
-        deps.warn(key, &[names.join(", ")]);
+        let joined = [names.join(", ")];
+        if key == "Env.Vpn" {
+            deps.note(key, &joined);
+        } else {
+            deps.warn(key, &joined);
+        }
     }
     for tool in env.tools.iter().filter(|t| t.redirects_dns) {
         deps.warn("Env.DnsRedirect", std::slice::from_ref(&tool.name));
@@ -176,6 +182,9 @@ pub fn read_environment(
     }
     if let Some(name) = env.tunnel_default_route.clone() {
         deps.warn("Env.Tunnel", &[name]);
+    }
+    if let Some(address) = env.local_proxy.clone() {
+        deps.warn("Env.Proxy", &[address]);
     }
     if let Some(name) = env.local_dns.clone() {
         deps.note("Env.LocalDns", &[name]);
@@ -751,7 +760,7 @@ fn label(services: &[Service], id: &str) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::flow::tests_support::{TestNet, deps_with, ip};
-    use crate::flow::{Collector, Interaction, Unattended};
+    use crate::flow::{Collector, Interaction, Level, Unattended};
     use crate::hosts::Entry;
     use crate::platform::fake::{FakePlatform, State};
     use crate::platform::{ProcessInfo, Route};
@@ -1018,6 +1027,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_running_vpn_client_warns_only_while_it_carries_the_traffic() {
+        let level = |reporter: &Collector, key: &str| {
+            reporter
+                .events
+                .iter()
+                .find(|e| e.key == key)
+                .map(|e| e.level)
+        };
+        let route = |id: &str, interface_metric: u32| Route {
+            adapter_id: id.into(),
+            interface_metric,
+            ..Route::default()
+        };
+        let (platform, net) = world();
+        {
+            let mut state = platform.state.borrow_mut();
+            state.processes = vec![ProcessInfo {
+                name: "happd.exe".into(),
+                command_line: String::new(),
+            }];
+            state.routes = vec![route("{WIFI}", 55)];
+        }
+        let settings = Settings::default();
+        let (result, reporter) = run_with(&platform, &net, &settings, &mut Unattended::default());
+        assert!(result.is_ok());
+        assert_eq!(level(&reporter, "Env.Vpn"), Some(Level::Note));
+        assert!(!reporter.has("Env.Tunnel") && !reporter.has("Env.Proxy"));
+
+        platform.state.borrow_mut().routes = vec![route("{WIFI}", 55), route("{TUN}", 0)];
+        let (_, reporter) = run_with(&platform, &net, &settings, &mut Unattended::default());
+        assert_eq!(level(&reporter, "Env.Tunnel"), Some(Level::Warn));
+
+        platform.state.borrow_mut().routes = vec![route("{WIFI}", 55)];
+        platform.state.borrow_mut().proxy = Some("127.0.0.1:10808".into());
+        let (_, reporter) = run_with(&platform, &net, &settings, &mut Unattended::default());
+        assert_eq!(level(&reporter, "Env.Proxy"), Some(Level::Warn));
+        assert!(!reporter.has("Env.Tunnel"));
+    }
+
+    #[test]
     fn environment_drives_the_mode() {
         let (platform, net) = world();
         platform.state.borrow_mut().processes = vec![ProcessInfo {
@@ -1032,7 +1081,7 @@ pub(crate) mod tests {
         platform.state.borrow_mut().routes = vec![Route {
             adapter_id: "{TUN}".into(),
             metric: 1,
-            v6: false,
+            ..Route::default()
         }];
         let mut settings = Settings::default();
         settings.mode = ApplyMode::Full;
