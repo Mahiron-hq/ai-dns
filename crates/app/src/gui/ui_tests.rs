@@ -38,6 +38,8 @@ pub(super) fn status(applied: bool) -> Status {
             mode: "split".into(),
             servers: vec!["1.1.1.1".parse().unwrap()],
             provider: "Example DNS".into(),
+            intercepted: false,
+            tunnel: false,
         }),
         owned_changes: 0,
         ledger_problem: None,
@@ -53,6 +55,7 @@ pub(super) fn status(applied: bool) -> Status {
         required_failing: 0,
         legacy: false,
         in_place: true,
+        environment_changed: false,
     }
 }
 
@@ -123,6 +126,74 @@ fn the_main_actions_work_from_the_keyboard() {
         !jobs.borrow().is_empty() || h.state().screen == Screen::Settings,
         "two tabs and a space press a button"
     );
+}
+
+#[test]
+fn stopping_is_shown_and_costs_no_second_check_when_nothing_changed() {
+    let (mut h, jobs, _) = app(false);
+    click(&mut h, "Gui.Button.Enable");
+    click(&mut h, "Gui.Button.Stop");
+    assert!(has(&h, &en("Gui.Button.Stopping")));
+    assert!(
+        jobs.borrow()[0]
+            .stop
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    send(&mut h, &jobs, done(Outcome::Cancelled, None));
+    assert_eq!(jobs.borrow().len(), 1, "no check after a stop");
+    assert!(has(&h, &en("Gui.Outcome.Cancelled")));
+}
+
+#[test]
+fn a_changed_network_after_a_status_starts_an_update_once() {
+    let (mut h, jobs, _) = app(false);
+    click(&mut h, "Gui.Button.Check");
+    assert_eq!(jobs.borrow()[0].action, Action::Status);
+    let mut changed = status(true);
+    changed.environment_changed = true;
+    send(&mut h, &jobs, done(Outcome::Success, Some(changed)));
+    assert_eq!(jobs.borrow().len(), 2);
+    assert_eq!(jobs.borrow()[1].action, Action::Update);
+    send(&mut h, &jobs, done(Outcome::Failure, None));
+    // The follow-up status still sees the old ledger; it does not loop.
+    assert_eq!(jobs.borrow().last().unwrap().action, Action::Status);
+}
+
+#[test]
+fn a_stop_that_changed_something_is_followed_by_a_check() {
+    let (mut h, jobs, store) = app(false);
+    click(&mut h, "Gui.Button.Enable");
+    click(&mut h, "Gui.Button.Stop");
+    *store.stamp.borrow_mut() = "changed".into();
+    send(&mut h, &jobs, done(Outcome::Cancelled, None));
+    assert_eq!(jobs.borrow().len(), 2);
+    assert_eq!(jobs.borrow()[1].action, Action::Status);
+}
+
+#[test]
+fn turning_off_cannot_be_stopped() {
+    use egui_kittest::kittest::NodeT;
+    let (mut h, jobs, _) = app(false);
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(status(true))));
+    click(&mut h, "Gui.Button.Disable");
+    assert_eq!(jobs.borrow().last().unwrap().action, Action::Disable);
+    let label = en("Gui.Button.Stop");
+    let stop = h.get_by_label(&label);
+    assert!(stop.accesskit_node().is_disabled());
+}
+
+#[test]
+fn five_taps_on_the_version_show_a_message() {
+    let (mut h, _, _) = app(false);
+    for _ in 0..4 {
+        h.get_by_label(crate::config::VERSION).click();
+        settle(&mut h);
+    }
+    assert!(!has(&h, &en("Gui.Found")));
+    h.get_by_label(crate::config::VERSION).click();
+    settle(&mut h);
+    assert!(has(&h, &en("Gui.Found")));
 }
 
 #[test]

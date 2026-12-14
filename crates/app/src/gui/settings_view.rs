@@ -27,7 +27,14 @@ pub trait Store {
     fn set_autostart(&self, on: bool) -> Result<(), String>;
     /// Differs after AI-DNS was applied or restored.
     fn stamp(&self) -> String;
+    /// A status checked moments ago, so that opening the window does not check again.
+    fn cached_status(&self) -> Option<aidns_core::flow::status::Status> {
+        None
+    }
+    fn remember_status(&self, _: &aidns_core::flow::status::Status) {}
 }
+
+const STATUS_MAX_AGE: u64 = 120;
 
 pub struct SystemStore;
 
@@ -69,13 +76,34 @@ impl Store for SystemStore {
         crate::schedule::apply(crate::schedule::wanted(&state.settings, running), lang)
     }
 
+    fn cached_status(&self) -> Option<aidns_core::flow::status::Status> {
+        let dir = crate::config::user_dir()?;
+        crate::status_cache::fresh(
+            &dir,
+            aidns_system::unix_now(),
+            &self.stamp(),
+            STATUS_MAX_AGE,
+        )
+    }
+
+    fn remember_status(&self, status: &aidns_core::flow::status::Status) {
+        if let Some(dir) = crate::config::user_dir() {
+            crate::status_cache::save(&dir, aidns_system::unix_now(), &self.stamp(), status);
+        }
+    }
+
     fn stamp(&self) -> String {
-        aidns_core::flow::load_ledger(aidns_system::current().as_ref())
+        let platform = aidns_system::current();
+        let ledger = aidns_core::flow::load_ledger(platform.as_ref())
             .map(|l| {
                 let applied = l.applied.map(|a| a.time).unwrap_or_default();
                 format!("{applied}|{}", l.records.len())
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        format!(
+            "{ledger}|{:x}",
+            crate::netwatch::signature(platform.as_ref())
+        )
     }
 }
 
@@ -278,7 +306,8 @@ impl SettingsView {
         widgets::card(ui, |ui| {
             let title = t("Gui.Settings.Report");
             let hint = t("Gui.Settings.ReportHint");
-            if widgets::action_row(ui, &title, Some(&hint)).clicked() {
+            let help = t("Gui.Settings.ReportHelp");
+            if widgets::action_row_help(ui, &title, Some(&hint), &help).clicked() {
                 self.message = Some(match self.store.report() {
                     Ok(path) => Note::Good(text::format(
                         lang,

@@ -115,6 +115,8 @@ pub struct App {
     update_check: Option<std::sync::mpsc::Receiver<Option<String>>>,
     window: geometry::Tracker,
     taps: u8,
+    stopping: bool,
+    adapt_for: Option<String>,
 }
 
 impl App {
@@ -163,7 +165,23 @@ impl App {
             update_check: None,
             window: geometry::Tracker::new(None, MIN_SIZE, None),
             taps: 0,
+            stopping: false,
+            adapt_for: None,
             store,
+        }
+    }
+
+    /// Shows the status checked a moment ago, or checks if there is none.
+    pub fn open(&mut self, ctx: &egui::Context) {
+        if let Some(status) = self.store.cached_status() {
+            self.seen = self.store.stamp();
+            let adapt = status.environment_changed && status.applied.is_some();
+            self.status = Some(status);
+            if adapt {
+                self.start(ctx, Action::Update, Options::default());
+            }
+        } else {
+            self.start(ctx, Action::Status, Options::default());
         }
     }
 
@@ -194,6 +212,7 @@ impl App {
 
     fn launch(&mut self, ctx: &egui::Context, action: Action, options: Options) {
         self.steps.clear();
+        self.stopping = false;
         let repaint = ctx.clone();
         self.job = Some((self.starter)(
             action,
@@ -228,7 +247,9 @@ impl App {
         }
         if let Some((outcome, status, log, action)) = finished {
             self.job = None;
-            self.seen = self.store.stamp();
+            let now = self.store.stamp();
+            let untouched = now == self.seen;
+            self.seen = now;
             if let Some((first, first_outcome)) = self.follow_up.take() {
                 self.last_action = Some(first);
                 self.last_outcome = Some(first_outcome);
@@ -237,10 +258,20 @@ impl App {
                 self.last_action = Some(action);
                 self.last_log = log;
             }
+            let mut adapt = false;
             if let Some(s) = status {
+                adapt = action == Action::Status && s.environment_changed && s.applied.is_some();
+                self.store.remember_status(&s);
                 self.status = Some(*s);
-            } else if action != Action::Status {
+            } else if action != Action::Status && !(outcome == Outcome::Cancelled && untouched) {
                 self.check_after(ctx, (action, outcome));
+            }
+            if adapt
+                && outcome != Outcome::Cancelled
+                && self.adapt_for.as_deref() != Some(self.seen.as_str())
+            {
+                self.adapt_for = Some(self.seen.clone());
+                self.start(ctx, Action::Update, Options::default());
             }
         }
         if self.job.is_some() {
@@ -586,7 +617,7 @@ pub fn run_window() -> i32 {
                 app.watch_update(receiver);
             }
             if !first_run {
-                app.start(&cc.egui_ctx, Action::Status, Options::default());
+                app.open(&cc.egui_ctx);
             }
             Ok(Box::new(app))
         }),

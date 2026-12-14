@@ -214,6 +214,34 @@ pub fn action_row(ui: &mut Ui, title: &str, description: Option<&str>) -> Respon
     response
 }
 
+/// A row that starts something, with a question mark that explains it on hover.
+pub fn action_row_help(
+    ui: &mut Ui,
+    title: &str,
+    description: Option<&str>,
+    help: &str,
+) -> Response {
+    let response = action_row(ui, title, description);
+    let p = palette(ui);
+    let centre = pos2(response.rect.right() - 34.0, response.rect.center().y);
+    let area = Rect::from_center_size(centre, Vec2::splat(24.0));
+    let mark = ui.interact(area, response.id.with("help"), Sense::click());
+    let enabled = ui.is_enabled();
+    mark.widget_info(|| WidgetInfo::labeled(WidgetType::Label, enabled, help));
+    let color = if mark.hovered() { p.accent } else { p.muted };
+    ui.painter()
+        .circle_stroke(centre, 9.0, Stroke::new(1.4_f32, color));
+    ui.painter().text(
+        centre,
+        egui::Align2::CENTER_CENTER,
+        "?",
+        egui::FontId::proportional(12.0),
+        color,
+    );
+    mark.on_hover_text(help);
+    response
+}
+
 /// A setting with its control on the right.
 pub fn control_row<R>(
     ui: &mut Ui,

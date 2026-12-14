@@ -65,6 +65,10 @@ pub const TABLE: &[(&str, &str)] = &[
         "\"{0}\" uses a DNS server on this computer; it is kept.",
     ),
     (
+        "Env.Changed",
+        "The network changed after AI-DNS was turned on (VPN or intercepted DNS); the servers need to be picked again.",
+    ),
+    (
         "Env.Intercepted",
         "DNS queries on port 53 are intercepted on the way; resolvers are checked and used over DNS-over-HTTPS.",
     ),
@@ -463,6 +467,10 @@ pub const TABLE: &[(&str, &str)] = &[
         "The record of changes is damaged: {0}\n  1  keep it aside and start a new one\n  2  stop",
     ),
     (
+        "Check.Adapted",
+        "The network changed (VPN or intercepted DNS); AI-DNS picked its servers again.",
+    ),
+    (
         "Check.Repaired",
         "A service stopped working; a new smart DNS was found and applied.",
     ),
@@ -570,7 +578,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.Window", "Start and window"),
     ("Gui.Settings.Minimize", "When the window is minimized"),
     ("Gui.Settings.MinimizeTaskbar", "Keep on the taskbar"),
-    ("Gui.Settings.MinimizeTray", "Hide next to the clock"),
+    ("Gui.Settings.MinimizeTray", "Hide to the tray"),
     ("Gui.Settings.QuitOff", "Turn AI-DNS off when quitting"),
     (
         "Gui.Settings.QuitOffHint",
@@ -621,6 +629,7 @@ pub const TABLE: &[(&str, &str)] = &[
         "Congratulmeowlations! You found me. I will keep an eye on security here, do not worry, meow~",
     ),
     ("Gui.Button.Stop", "Stop"),
+    ("Gui.Button.Stopping", "Stopping..."),
     ("Gui.Outcome.Success", "Done."),
     ("Gui.Outcome.Problems", "Done, with remarks:"),
     (
@@ -702,6 +711,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.Repair", "Find a new server by itself"),
     ("Gui.Settings.Help", "Help"),
     ("Gui.Settings.Report", "Save an archive for support"),
+    (
+        "Gui.Settings.ReportHelp",
+        "An archive with the AI-DNS logs and settings, without the computer and user names. If something does not work, attach it to a problem report on GitHub so the cause is easier to find. It is only saved to disk and never sent anywhere.",
+    ),
     ("Gui.Settings.Project", "Project page and instructions"),
     ("Gui.Settings.Mode", "How the smart DNS is used"),
     (

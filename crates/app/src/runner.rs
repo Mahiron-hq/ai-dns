@@ -162,12 +162,16 @@ pub fn run(
         Action::Status => {
             let ledger = load_ledger(platform);
             let result = status::status(&mut deps, &state.settings, ledger.as_ref());
-            let outcome = if result.required_failing == 0 {
-                Outcome::Success
+            if deps.interaction.cancelled() {
+                (Outcome::Cancelled, None)
             } else {
-                Outcome::WithProblems
-            };
-            (outcome, Some(result))
+                let outcome = if result.required_failing == 0 {
+                    Outcome::Success
+                } else {
+                    Outcome::WithProblems
+                };
+                (outcome, Some(result))
+            }
         }
     };
     // What the action has just seen is shown at once; checking everything again takes as long

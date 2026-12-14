@@ -269,11 +269,19 @@ impl App {
             let count = [step.to_string(), total.to_string()];
             widgets::muted(ui, &text::format(self.lang, "Gui.Guide.Step", &count));
         }
-        let stop = self.t("Gui.Button.Stop");
-        if widgets::secondary(ui, &stop).clicked()
-            && let Some(job) = &self.job
-        {
+        let label = self.t(if self.stopping {
+            "Gui.Button.Stopping"
+        } else {
+            "Gui.Button.Stop"
+        });
+        // Turning off is not interrupted: half of it would be harder to undo than all of it.
+        let can_stop = !self.stopping && job.action != Action::Disable;
+        let clicked = ui
+            .add_enabled_ui(can_stop, |ui| widgets::secondary(ui, &label).clicked())
+            .inner;
+        if clicked {
             job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.stopping = true;
         }
     }
 

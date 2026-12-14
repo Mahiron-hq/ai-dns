@@ -396,6 +396,17 @@ pub fn enable_report(
             break (problems, required_failed, statuses);
         }
     };
+    if deps.interaction.cancelled() {
+        let summary = rollback(deps, &mut ledger, &everything, false, false);
+        if let Err(e) = save_ledger(deps.platform, &ledger) {
+            deps.fail("Apply.LedgerFailed", &[e.to_string()]);
+        }
+        verified.clear();
+        if !summary.clean() {
+            deps.note("Recovery.Incomplete", &[]);
+        }
+        return Outcome::Cancelled;
+    }
     if required_failed > 0 {
         deps.fail("Verify.RolledBack", &[]);
         let summary = rollback(deps, &mut ledger, &everything, false, false);
@@ -670,6 +681,53 @@ mod tests {
     }
 
     #[test]
+    fn update_replaces_a_plan_made_for_another_network() {
+        let (platform, net) = working_world();
+        platform.state.borrow_mut().routes = vec![crate::platform::Route {
+            adapter_id: "{TUN}".into(),
+            ..Default::default()
+        }];
+        let mut state = load_settings(&platform);
+        let (outcome, _) = with(&platform, &net, &mut Unattended::default(), |d| {
+            enable(d, &mut state, opts())
+        });
+        assert_eq!(outcome, Outcome::Success);
+        let ledger = crate::flow::load_ledger(&platform).unwrap();
+        let applied = ledger.applied.as_ref().unwrap();
+        assert!(applied.tunnel && !applied.intercepted);
+
+        platform.state.borrow_mut().routes.clear();
+        let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            let deps = d;
+            let st = crate::flow::status::status(deps, &state.settings, Ok(&ledger));
+            assert!(st.environment_changed);
+            enable(
+                deps,
+                &mut state,
+                Options {
+                    keep_on_failure: true,
+                    ..opts()
+                },
+            )
+        });
+        assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
+        let ledger = crate::flow::load_ledger(&platform).unwrap();
+        let applied = ledger.applied.as_ref().unwrap();
+        assert!(!applied.tunnel && !applied.intercepted);
+        let (outcome, _) =
+            with(
+                &platform,
+                &net,
+                &mut Unattended::default(),
+                |d| match crate::flow::status::status(d, &state.settings, Ok(&ledger)) {
+                    st if st.environment_changed => Outcome::Failure,
+                    _ => Outcome::Success,
+                },
+            );
+        assert_eq!(outcome, Outcome::Success);
+    }
+
+    #[test]
     fn connections_to_the_old_addresses_are_closed_after_a_change() {
         let (platform, net) = working_world();
         browser(&platform);
@@ -856,6 +914,40 @@ mod tests {
             enable(d, &mut state, opts())
         });
         assert_eq!(outcome, Outcome::Failure);
+    }
+
+    #[test]
+    fn a_stop_after_applying_rolls_everything_back() {
+        let (platform, net) = working_world();
+        struct StopOnceApplied<'a>(&'a FakePlatform);
+        impl Interaction for StopOnceApplied<'_> {
+            fn required_failure(&mut self, _: &[String]) -> RequiredChoice {
+                RequiredChoice::Exit
+            }
+            fn hosts_entries(&mut self, _: &[Entry]) -> HostsChoice {
+                HostsChoice::Keep
+            }
+            fn confirm_changes(&mut self, _: &[String]) -> bool {
+                true
+            }
+            fn damaged_ledger(&mut self, _: &str) -> bool {
+                false
+            }
+            fn cancelled(&self) -> bool {
+                !self.0.state.borrow().nrpt.is_empty()
+            }
+        }
+        let mut state = load_settings(&platform);
+        let mut stop = StopOnceApplied(&platform);
+        let (outcome, reporter) = with(&platform, &net, &mut stop, |d| {
+            enable(d, &mut state, opts())
+        });
+        assert_eq!(outcome, Outcome::Cancelled);
+        assert!(platform.state.borrow().nrpt.is_empty());
+        assert!(platform.state.borrow().policies.is_empty());
+        assert!(!reporter.has("Verify.RolledBack"));
+        let ledger = crate::flow::load_ledger(&platform).unwrap();
+        assert!(ledger.applied.is_none() && ledger.records.is_empty());
     }
 
     #[test]

@@ -114,10 +114,12 @@ pub fn notify(title: &str, body: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckResult {
     AllWork,
+    Adapted,
     Repaired,
     StillBroken,
     Broken,
     NotEnabled,
+    Busy,
 }
 
 /// The answers of the unattended check, with a stop flag the window can set from another thread.
@@ -163,15 +165,21 @@ pub fn run_check(context: &Context, stop: &AtomicBool, repair_allowed: bool) -> 
         &mut state,
     );
     let Some(status) = status.status else {
-        return CheckResult::Broken;
+        return if status.outcome == Outcome::Busy {
+            CheckResult::Busy
+        } else {
+            CheckResult::Broken
+        };
     };
     if status.applied.is_none() {
         return CheckResult::NotEnabled;
     }
-    if status.required_failing == 0 {
+    let adapt = status.environment_changed;
+    if status.required_failing == 0 && !adapt {
         return CheckResult::AllWork;
     }
-    if !(state.settings.auto_check.repair && repair_allowed) || stop.load(Ordering::Relaxed) {
+    let may_repair = state.settings.auto_check.repair && repair_allowed;
+    if (!adapt && !may_repair) || stop.load(Ordering::Relaxed) {
         return CheckResult::Broken;
     }
     let options = Options {
@@ -186,10 +194,10 @@ pub fn run_check(context: &Context, stop: &AtomicBool, repair_allowed: bool) -> 
         &mut answers,
         &mut state,
     );
-    if result.outcome == Outcome::Success {
-        CheckResult::Repaired
-    } else {
-        CheckResult::StillBroken
+    match result.outcome {
+        Outcome::Success if adapt => CheckResult::Adapted,
+        Outcome::Success => CheckResult::Repaired,
+        _ => CheckResult::StillBroken,
     }
 }
 
@@ -213,17 +221,22 @@ pub fn check(platform: &dyn Platform, lang: Lang) -> i32 {
     );
     report_check(result, lang);
     match result {
-        CheckResult::AllWork | CheckResult::Repaired | CheckResult::NotEnabled => 0,
+        CheckResult::AllWork
+        | CheckResult::Adapted
+        | CheckResult::Repaired
+        | CheckResult::NotEnabled => 0,
         CheckResult::Broken | CheckResult::StillBroken => Outcome::WithProblems as i32,
+        CheckResult::Busy => Outcome::Busy as i32,
     }
 }
 
 pub fn report_check(result: CheckResult, lang: Lang) {
     let key = match result {
+        CheckResult::Adapted => "Check.Adapted",
         CheckResult::Repaired => "Check.Repaired",
         CheckResult::StillBroken => "Check.StillBroken",
         CheckResult::Broken => "Check.Broken",
-        CheckResult::AllWork | CheckResult::NotEnabled => {
+        CheckResult::AllWork | CheckResult::NotEnabled | CheckResult::Busy => {
             crate::toast::forget_old();
             return;
         }
@@ -301,6 +314,8 @@ mod tests {
             mode: "split".into(),
             servers: Vec::new(),
             provider: "x".into(),
+            intercepted: false,
+            tunnel: false,
         });
         ledger.records.push(aidns_core::ledger::Record {
             change: aidns_core::ledger::Change::HostsMarked,
@@ -309,6 +324,69 @@ mod tests {
         aidns_core::flow::save_ledger(&platform, &ledger).unwrap();
         assert_eq!(check(), CheckResult::Broken);
         report_check(CheckResult::AllWork, Lang::En);
+    }
+
+    #[test]
+    fn a_changed_network_is_adapted_even_without_auto_check() {
+        use aidns_core::platform::fake::{FakePlatform, State};
+        use aidns_core::platform::{Adapter, Route};
+
+        let adapter = |id: &str, name: &str, virtual_adapter: bool| Adapter {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            up: true,
+            gateway_v4: true,
+            gateway_v6: false,
+            virtual_adapter,
+            dns: vec!["192.168.0.1".parse().unwrap()],
+            static_v4: vec![],
+            static_v6: vec![],
+            ipv6_enabled: Some(true),
+        };
+        let platform = FakePlatform::windows(State {
+            adapters: vec![
+                adapter("{WIFI}", "Wi-Fi", false),
+                adapter("{TUN}", "Happ", true),
+            ],
+            routes: vec![Route {
+                adapter_id: "{TUN}".into(),
+                ..Default::default()
+            }],
+            ..State::default()
+        });
+        let context = Context {
+            platform: &platform,
+            network: &Silent,
+            lang: Lang::En,
+            schedule: &|_, _| Ok(()),
+        };
+        let _turn = crate::runner::TEST_TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut ledger = aidns_core::ledger::Ledger::new("TEST-PC", "now");
+        ledger.applied = Some(aidns_core::ledger::Applied {
+            time: "now".into(),
+            mode: "split".into(),
+            servers: Vec::new(),
+            provider: "x".into(),
+            intercepted: false,
+            tunnel: false,
+        });
+        ledger.records.push(aidns_core::ledger::Record {
+            change: aidns_core::ledger::Change::HostsMarked,
+            pending: false,
+        });
+        aidns_core::flow::save_ledger(&platform, &ledger).unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let mut state = crate::runner::settings(&platform);
+        state.settings.log_directory = output.path().to_string_lossy().into_owned();
+        aidns_core::flow::save_settings(&platform, &mut state, true).unwrap();
+        // Repair is off, yet the stale plan sends it through Update; Silent cannot find one.
+        assert_eq!(
+            run_check(&context, &AtomicBool::new(false), false),
+            CheckResult::StillBroken
+        );
     }
 
     #[test]

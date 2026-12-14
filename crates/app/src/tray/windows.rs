@@ -1,14 +1,12 @@
 //! The notification area icon: a hidden window, its menu and its notifications.
 
 use std::cell::RefCell;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
 
 use aidns_core::flow::actions::Options;
 use aidns_core::flow::{Outcome, load_ledger, save_settings};
-use aidns_core::platform::Platform;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
@@ -61,7 +59,7 @@ impl Host for SystemHost {
     }
 
     fn network(&self) -> u64 {
-        network_signature(aidns_system::current().as_ref())
+        crate::netwatch::signature(aidns_system::current().as_ref())
     }
 
     fn start(&self, work: Work, stop: Arc<AtomicBool>) -> Receiver<Done> {
@@ -69,7 +67,9 @@ impl Host for SystemHost {
         let (sender, receiver) = channel();
         std::thread::spawn(move || {
             let platform = aidns_system::current();
-            let Ok(network) = aidns_probe::LiveNetwork::system() else {
+            let Ok(network) =
+                aidns_probe::LiveNetwork::system().map(|n| n.with_cancel(stop.clone()))
+            else {
                 return;
             };
             let context = Context {
@@ -174,19 +174,6 @@ pub fn turn_off_after_restart() -> i32 {
     };
     crate::schedule::notify("AI-DNS", &aidns_core::text::get(lang, key));
     outcome as i32
-}
-
-fn network_signature(platform: &dyn Platform) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    for route in platform.default_routes().unwrap_or_default() {
-        format!("{route:?}").hash(&mut hasher);
-    }
-    for adapter in platform.adapters().unwrap_or_default() {
-        if adapter.up {
-            (adapter.id, adapter.dns).hash(&mut hasher);
-        }
-    }
-    hasher.finish()
 }
 
 const ICON_ID: u32 = 1;
@@ -522,8 +509,8 @@ mod tests {
         assert!(lock_name().starts_with("AI-DNS-Tray-"));
         let platform = aidns_system::current();
         assert_eq!(
-            network_signature(platform.as_ref()),
-            network_signature(platform.as_ref())
+            crate::netwatch::signature(platform.as_ref()),
+            crate::netwatch::signature(platform.as_ref())
         );
         for look in [Look::Off, Look::On] {
             let icon = make_icon(look);

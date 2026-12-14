@@ -51,6 +51,9 @@ pub struct Status {
     pub legacy: bool,
     /// What was configured is still configured.
     pub in_place: bool,
+    /// VPN or intercepted DNS changed since the plan was applied.
+    #[serde(default)]
+    pub environment_changed: bool,
 }
 
 impl Status {
@@ -184,6 +187,7 @@ pub fn after_action(
         required_failing,
         legacy,
         in_place: true,
+        environment_changed: false,
     }
 }
 
@@ -285,6 +289,13 @@ pub fn status(
     if intercepted {
         deps.warn("Env.Intercepted", &[]);
     }
+    let tunnel = environment.tunnel_default_route.is_some();
+    let environment_changed = applied
+        .as_ref()
+        .is_some_and(|a| a.intercepted != intercepted || a.tunnel != tunnel);
+    if environment_changed {
+        deps.warn("Env.Changed", &[]);
+    }
 
     deps.step("Step.StatusCheck");
     let (statuses, _) = check_services(deps, &services, intercepted);
@@ -339,6 +350,7 @@ pub fn status(
         required_failing,
         legacy,
         in_place,
+        environment_changed,
     }
 }
 
@@ -346,7 +358,8 @@ pub fn status(
 mod tests {
     use super::*;
     use crate::flow::search::tests::world;
-    use crate::flow::tests_support::deps_with;
+    use crate::flow::tests_support::{TestNet, deps_with};
+    use crate::platform::fake::FakePlatform;
 
     fn ip(t: &str) -> IpAddr {
         t.parse().unwrap()
@@ -420,6 +433,8 @@ mod tests {
             mode: "split".into(),
             servers: vec![ip("8.8.1.1")],
             provider: "Alpha".into(),
+            intercepted: false,
+            tunnel: false,
         });
         assert_eq!(
             verdict(&ledger),
@@ -456,6 +471,8 @@ mod tests {
             mode: "split".into(),
             servers: vec![ip("8.8.1.1")],
             provider: "Alpha".into(),
+            intercepted: false,
+            tunnel: false,
         });
         platform.state.borrow_mut().nrpt.push(NrptRule {
             id: "{R}".into(),
@@ -493,6 +510,40 @@ mod tests {
             status(d, &Settings::default(), Ok(&Ledger::new("PC", "now")))
         });
         assert!(st.applied.is_none() && !st.adapters[0].smart);
+    }
+
+    #[test]
+    fn a_vpn_or_interception_change_since_applying_is_noticed() {
+        let (platform, net) = world();
+        net.resolve("chatgpt.com", &["9.1.1.1"]);
+        net.resolve("claude.ai", &["9.1.1.2"]);
+        let mut ledger = Ledger::new("PC", "now");
+        ledger.known_addresses = vec![ip("192.168.0.1")];
+        ledger.applied = Some(Applied {
+            time: "t".into(),
+            mode: "split".into(),
+            servers: vec![ip("8.8.1.1")],
+            provider: "Alpha".into(),
+            intercepted: false,
+            tunnel: false,
+        });
+        let env = |platform: &FakePlatform, net: &TestNet, ledger: &Ledger| {
+            deps_with(platform, net, |d| {
+                status(d, &Settings::default(), Ok(ledger))
+            })
+        };
+        assert!(!env(&platform, &net, &ledger).environment_changed);
+        platform.state.borrow_mut().routes = vec![crate::platform::Route {
+            adapter_id: "{TUN}".into(),
+            ..Default::default()
+        }];
+        let st = env(&platform, &net, &ledger);
+        assert!(st.environment_changed && st.environment.tunnel_default_route.is_some());
+        platform.state.borrow_mut().routes.clear();
+        net.intercepted.set(true);
+        assert!(env(&platform, &net, &ledger).environment_changed);
+        ledger.applied.as_mut().unwrap().intercepted = true;
+        assert!(!env(&platform, &net, &ledger).environment_changed);
     }
 
     #[test]

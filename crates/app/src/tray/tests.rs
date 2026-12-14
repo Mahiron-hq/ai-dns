@@ -131,12 +131,42 @@ fn applying_again_postpones_and_a_new_network_hurries() {
     assert_eq!(ticks(&mut planner, &s, 1, 4100, 4101), [4100]);
     // Right after a check the next one waits out the quiet time, and is not lost.
     assert_eq!(ticks(&mut planner, &s, 2, 4110, 4500), [4400]);
-    assert_eq!(ticks(&mut planner, &s, 3, 6000, 6100), [6060]);
+    assert_eq!(ticks(&mut planner, &s, 3, 6000, 6100), [6015]);
     // Turned on later: Enable has just checked, so nothing runs at once.
     s.on = false;
     ticks(&mut planner, &s, 3, 6100, 6200);
     s.on = true;
     assert!(ticks(&mut planner, &s, 3, 6200, 9700).is_empty());
+}
+
+#[test]
+fn a_new_network_is_checked_even_without_auto_check() {
+    let mut s = Fake::new().snapshot();
+    s.on = true;
+    s.auto_check = false;
+    s.stamp = "a".into();
+    let mut planner = Planner::default();
+    assert!(ticks(&mut planner, &s, 1, 0, 100).is_empty());
+    assert_eq!(ticks(&mut planner, &s, 2, 100, 130), [115]);
+    assert!(ticks(&mut planner, &s, 2, 130, 500).is_empty());
+    // Still off: nothing happens.
+    s.on = false;
+    assert!(ticks(&mut planner, &s, 3, 500, 800).is_empty());
+}
+
+#[test]
+fn adaptation_is_not_quiet_and_only_asked_failures_notify_without_auto_check() {
+    let fake = Fake::new();
+    fake.turn(true, "a");
+    let mut tray = Tray::new(fake.clone());
+    tray.tick(2);
+    tray.command(Command::Check);
+    fake.finish(Done::Check(CheckResult::Adapted));
+    assert_eq!(tray.tick(3), Some(en("Check.Adapted")));
+
+    tray.command(Command::Check);
+    fake.finish(Done::Check(CheckResult::Broken));
+    assert_eq!(tray.tick(5), Some(en("Check.Broken")));
 }
 
 #[test]

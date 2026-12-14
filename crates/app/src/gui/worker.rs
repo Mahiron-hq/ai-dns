@@ -102,6 +102,7 @@ pub fn start(action: Action, options: Options, lang: Lang, repaint: Box<dyn Fn()
     let (sender, receiver) = channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_for_run = stop.clone();
+    let stop_for_network = stop.clone();
     thread::spawn(move || {
         let platform = aidns_system::current();
         let mut reporter = ChannelReporter(sender.clone());
@@ -127,7 +128,7 @@ pub fn start(action: Action, options: Options, lang: Lang, repaint: Box<dyn Fn()
             return;
         }
         let network = match aidns_probe::LiveNetwork::system() {
-            Ok(n) => n,
+            Ok(n) => n.with_cancel(stop_for_network),
             Err(e) => {
                 reporter.event(Event {
                     level: aidns_core::flow::Level::Fail,

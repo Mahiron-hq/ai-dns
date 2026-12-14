@@ -49,16 +49,18 @@ pub trait Host {
 }
 
 const FIRST_DELAY: u64 = 120;
-const NETWORK_DELAY: u64 = 60;
+const NETWORK_DELAY: u64 = 15;
 const QUIET: u64 = 300;
 
-/// Decides when the next unattended check runs.
+/// Decides when the next unattended check runs. A new network is checked even when the
+/// periodic check is off: a VPN or adapter change can leave the applied plan for other conditions.
 #[derive(Debug, Default)]
 pub struct Planner {
     seen: bool,
     stamp: String,
     network: Option<u64>,
-    due: Option<u64>,
+    period_due: Option<u64>,
+    network_due: Option<u64>,
     last: Option<u64>,
 }
 
@@ -69,28 +71,44 @@ impl Planner {
         let moved = self.network.replace(network).is_some_and(|n| n != network);
         let applied_again = self.stamp != snapshot.stamp;
         self.stamp.clone_from(&snapshot.stamp);
-        if !(snapshot.on && snapshot.auto_check) {
-            self.due = None;
+        if !snapshot.on {
+            self.period_due = None;
+            self.network_due = None;
             return false;
         }
         let period = u64::from(snapshot.interval_hours) * 3600;
-        let mut due = match self.due {
-            Some(due) if !applied_again => due.min(now + period),
-            _ if first => now + FIRST_DELAY,
-            // Applying has just checked the services.
-            _ => now + period,
+        self.period_due = if snapshot.auto_check {
+            Some(match self.period_due {
+                Some(due) if !applied_again => due.min(now + period),
+                _ if first => now + FIRST_DELAY,
+                // Applying has just checked the services.
+                _ => now + period,
+            })
+        } else {
+            None
         };
         if moved {
             let soon = (now + NETWORK_DELAY).max(self.last.map_or(0, |last| last + QUIET));
-            due = due.min(soon);
+            self.network_due = Some(soon);
         }
-        let run = now >= due;
-        if run {
-            self.last = Some(now);
-            due = now + period;
+        let due = match (self.period_due, self.network_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let Some(due) = due else {
+            return false;
+        };
+        if now < due {
+            return false;
         }
-        self.due = Some(due);
-        run
+        self.last = Some(now);
+        if self.period_due.is_some_and(|d| now >= d) {
+            self.period_due = Some(now + period);
+        }
+        if self.network_due.is_some_and(|d| now >= d) {
+            self.network_due = None;
+        }
+        true
     }
 }
 
@@ -266,13 +284,21 @@ impl<H: Host> Tray<H> {
         let key = match done {
             Done::Check(result) => {
                 self.broken = matches!(result, CheckResult::Broken | CheckResult::StillBroken);
+                let quiet = running.asked || self.snapshot.auto_check;
+                if result == CheckResult::Busy {
+                    self.broken = was_broken;
+                }
                 match result {
-                    CheckResult::Repaired => Some("Check.Repaired"),
+                    CheckResult::Adapted => Some("Check.Adapted"),
+                    CheckResult::Repaired if quiet => Some("Check.Repaired"),
                     // An unattended check reports a failure once, not every hour.
-                    CheckResult::StillBroken if running.asked || !was_broken => {
+                    CheckResult::StillBroken if quiet && (running.asked || !was_broken) => {
                         Some("Check.StillBroken")
                     }
-                    CheckResult::Broken if running.asked || !was_broken => Some("Check.Broken"),
+                    CheckResult::Broken if quiet && (running.asked || !was_broken) => {
+                        Some("Check.Broken")
+                    }
+                    CheckResult::Busy => None,
                     CheckResult::AllWork if running.asked => Some("Tray.Notice.AllWork"),
                     CheckResult::NotEnabled if running.asked => Some("Tray.Notice.Off"),
                     _ => None,

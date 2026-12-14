@@ -4,12 +4,14 @@ mod dns;
 mod fetch;
 mod https;
 
+use std::future::Future;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use aidns_core::probe::{
-    DnsQuery, DnsResult, FetchRequest, FetchResult, HttpsRequest, HttpsResult, Network,
+    DnsQuery, DnsResult, FetchRequest, FetchResult, HttpsRequest, HttpsResult, Network, ProbeError,
 };
 use rustls::ClientConfig;
 
@@ -85,6 +87,7 @@ impl Config {
 pub struct LiveNetwork {
     runtime: tokio::runtime::Runtime,
     config: Config,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl LiveNetwork {
@@ -94,7 +97,35 @@ impl LiveNetwork {
             .enable_all()
             .build()
             .map_err(|e| InitError::Runtime(e.to_string()))?;
-        Ok(LiveNetwork { runtime, config })
+        Ok(LiveNetwork {
+            runtime,
+            config,
+            cancel: None,
+        })
+    }
+
+    /// Calls in progress end at once, with failed results, when the flag is set.
+    #[must_use]
+    pub fn with_cancel(mut self, flag: Arc<AtomicBool>) -> LiveNetwork {
+        self.cancel = Some(flag);
+        self
+    }
+
+    fn run<T>(&self, work: impl Future<Output = T>, cancelled: impl FnOnce() -> T) -> T {
+        self.runtime.block_on(async {
+            let Some(flag) = &self.cancel else {
+                return work.await;
+            };
+            let raised = async {
+                while !flag.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            tokio::select! {
+                result = work => result,
+                () = raised => cancelled(),
+            }
+        })
     }
 
     pub fn system() -> Result<LiveNetwork, InitError> {
@@ -104,26 +135,50 @@ impl LiveNetwork {
 
 impl Network for LiveNetwork {
     fn dns(&self, queries: &[DnsQuery]) -> Vec<DnsResult> {
-        self.runtime.block_on(dns::run(&self.config, queries))
+        self.run(dns::run(&self.config, queries), || {
+            queries
+                .iter()
+                .map(|_| DnsResult {
+                    error: ProbeError::Timeout,
+                    ..DnsResult::default()
+                })
+                .collect()
+        })
     }
 
     fn https(&self, requests: &[HttpsRequest]) -> Vec<HttpsResult> {
-        self.runtime
-            .block_on(https::run_all(&self.config, requests))
+        self.run(https::run_all(&self.config, requests), || {
+            requests
+                .iter()
+                .map(|_| HttpsResult {
+                    error: ProbeError::ConnectTimeout,
+                    ..HttpsResult::default()
+                })
+                .collect()
+        })
     }
 
     fn fetch(&self, requests: &[FetchRequest]) -> Vec<FetchResult> {
-        self.runtime
-            .block_on(fetch::run_all(&self.config, requests))
+        self.run(fetch::run_all(&self.config, requests), || {
+            requests
+                .iter()
+                .map(|_| FetchResult {
+                    error: "cancelled".into(),
+                    ..FetchResult::default()
+                })
+                .collect()
+        })
     }
 
     fn system_resolve(&self, names: &[String]) -> Vec<Result<Vec<IpAddr>, String>> {
-        self.runtime
-            .block_on(dns::system_resolve(names, self.config.dns_timeout * 4))
+        self.run(
+            dns::system_resolve(names, self.config.dns_timeout * 4),
+            || names.iter().map(|_| Err("cancelled".to_string())).collect(),
+        )
     }
 
     fn dns_intercepted(&self) -> bool {
-        self.runtime.block_on(dns::intercepted(&self.config))
+        self.run(dns::intercepted(&self.config), || false)
     }
 }
 
@@ -488,5 +543,40 @@ pub(crate) mod tests {
             (53, 443, false)
         );
         assert!(LiveNetwork::system().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    #[test]
+    fn a_raised_flag_ends_a_slow_call_at_once() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let network = LiveNetwork::system().unwrap().with_cancel(flag.clone());
+        let started = std::time::Instant::now();
+        let raiser = {
+            let flag = flag.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                flag.store(true, Ordering::Relaxed);
+            })
+        };
+        let result = network.run(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                1
+            },
+            || 2,
+        );
+        raiser.join().unwrap();
+        assert_eq!(result, 2);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn without_a_flag_the_call_runs_to_the_end() {
+        let network = LiveNetwork::system().unwrap();
+        assert_eq!(network.run(async { 1 }, || 2), 1);
     }
 }
