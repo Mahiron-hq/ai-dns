@@ -75,6 +75,18 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - Servers that do not answer are no longer asked about every site, which shortens the search.
 - New exit codes: 4 another run is in progress, 5 interrupted, 6 cancelled.
 
+### Fixed
+
+- Stopping Enable, Update or a check now ends in-flight network calls at once and shows that it is
+  stopping; a stop rolls back what was already applied. The Stop button is disabled while turning
+  off, which is not interrupted.
+- After a VPN connects or disconnects, or DNS interception changes, the window and the icon notice
+  the new network and pick the servers again, so services keep opening after the VPN is turned off.
+- Opening the window again reuses a status checked in the last two minutes for the same network
+  instead of checking everything again.
+- The "Save an archive for support" row has a question mark explaining what the archive contains.
+- Minimizing to the icon is called "Hide to the tray" ("Скрыть в трей").
+
 ### Removed
 
 - The PowerShell version. `src/providers.json` stays for six months so that 3.x copies keep
