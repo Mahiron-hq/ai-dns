@@ -44,9 +44,13 @@ jobs:
           cargo llvm-cov report -p aidns-core --summary-only --fail-under-lines 99
       - name: Real Windows settings
         run: |
-          $adapter = Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Select-Object -First 1
-          if ($null -eq $adapter) { throw 'No physical adapter is up' }
-          $env:AIDNS_TEST_ADAPTER = $adapter.InterfaceGuid
+          $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
+          if ($null -eq $route) { throw 'No default IPv4 route' }
+          $adapter = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+            Where-Object { $_.OperationalStatus -eq 'Up' -and $_.GetIPProperties().GetIPv4Properties() -and $_.GetIPProperties().GetIPv4Properties().Index -eq $route.InterfaceIndex } |
+            Select-Object -First 1
+          if ($null -eq $adapter) { throw 'No default route adapter found' }
+          $env:AIDNS_TEST_ADAPTER = $adapter.Id
           cargo test --locked -p aidns-system -- --ignored
       - name: Real scheduled task and tray check
         run: cargo test --locked -p ai-dns -- --ignored autostart the_real_host
