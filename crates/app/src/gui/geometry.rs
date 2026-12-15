@@ -111,7 +111,7 @@ impl Tracker {
         }
     }
 
-    /// The file in the program's data folder of the user. The state file of 4.0 builds that
+    /// The file in the program's data folder of the user. The state file of 2.0 builds that
     /// remembered a minimized window as a tiny one is removed.
     pub fn file() -> Option<PathBuf> {
         let dir = crate::config::user_dir()?;

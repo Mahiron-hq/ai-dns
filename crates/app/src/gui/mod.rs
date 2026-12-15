@@ -510,7 +510,7 @@ impl eframe::App for App {
                                 "Gui.Update.Available",
                                 std::slice::from_ref(version),
                             ),
-                            crate::config::RELEASES,
+                            crate::config::release_url(version),
                         );
                     }
                 });

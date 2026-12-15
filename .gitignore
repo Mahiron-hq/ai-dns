@@ -1,8 +1,8 @@
-# Recorded manual test sessions and old 3.x test logs; they contain details of the test machine.
+# Recorded manual test sessions and old 1.x test logs; they contain details of the test machine.
 tests/manual/sessions/
 tests/manual/logs/
 
-# Personal settings of AI-DNS 3.x that may still sit next to an old copy.
+# Personal settings of AI-DNS 1.x that may still sit next to an old copy.
 settings.json
 settings.broken-*.json
 

@@ -380,7 +380,7 @@ fn is_guid(text: &str) -> bool {
             .all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// Browser policies that 3.x managed; anything else in an old backup is ignored.
+/// Browser policies that 1.x managed; anything else in an old backup is ignored.
 pub const LEGACY_POLICIES: &[(&str, &str)] = &[
     (
         "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome",
@@ -416,7 +416,7 @@ pub const LEGACY_POLICIES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The value 3.x applied for a legacy policy.
+/// The value 1.x applied for a legacy policy.
 pub fn legacy_policy_value(name: &str) -> RegValue {
     match name {
         "DnsOverHttpsMode" => RegValue::String("off".into()),
@@ -436,8 +436,9 @@ fn reg_value(kind: &str, value: Option<&Value>) -> Option<RegValue> {
     }
 }
 
-/// Builds a ledger from the backup.json and state.json of AI-DNS 2.x and 3.x. Only well-formed
-/// records of settings 3.x managed survive; addresses become "known" for older-style records.
+/// Builds a ledger from the backup.json and state.json of AI-DNS 1.x and older builds. Only
+/// well-formed records of settings 1.x managed survive; addresses become "known" for older-style
+/// records.
 pub fn from_legacy(
     backup: Option<&Value>,
     state: Option<&Value>,

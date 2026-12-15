@@ -47,7 +47,7 @@ pub struct Status {
     pub intercepted: bool,
     pub services: Vec<ServiceStatus>,
     pub required_failing: usize,
-    /// AI-DNS 2.x or 3.x has changed this system and 4.0 has not taken over yet.
+    /// AI-DNS 1.x or an older build has changed this system and AI-DNS 2 has not taken over yet.
     pub legacy: bool,
     /// What was configured is still configured.
     pub in_place: bool,

@@ -4,7 +4,7 @@
 
 ### Поддерживаемые версии
 
-Исправления безопасности выходят для последней версии 4.x. Версия 3.x получает только обновления
+Исправления безопасности выходят для последней версии 2.x. Версия 1.x получает только обновления
 списка провайдеров до мая 2027 года.
 
 ### Как сообщить об уязвимости
@@ -36,7 +36,7 @@ Smart DNS по своей природе видит домены, которые
 
 ### Supported versions
 
-Security fixes are released for the latest 4.x version. Version 3.x receives only provider list
+Security fixes are released for the latest 2.x version. Version 1.x receives only provider list
 updates until May 2027.
 
 ### Reporting a vulnerability

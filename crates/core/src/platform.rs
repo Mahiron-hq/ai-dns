@@ -161,7 +161,7 @@ pub trait Platform {
     fn data_dir(&self) -> PathBuf;
     /// Where settings.json lives: next to the data on Windows, in /etc on Linux.
     fn settings_path(&self) -> String;
-    /// The data directory of AI-DNS 2.x and 3.x, if this system can have one.
+    /// The data directory of AI-DNS 1.x and older builds, if this system can have one.
     fn legacy_dir(&self) -> Option<String>;
     fn remove_legacy_dir(&self) -> SysResult<()>;
 }

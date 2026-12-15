@@ -253,12 +253,12 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Legacy.Adopted",
-        "Найдены изменения от AI-DNS 3.x: {0}. Новая версия сможет их вернуть.",
+        "Найдены изменения от AI-DNS 1.x: {0}. Новая версия сможет их вернуть.",
     ),
-    ("Legacy.Removed", "Данные AI-DNS 3.x удалены."),
+    ("Legacy.Removed", "Данные AI-DNS 1.x удалены."),
     (
         "Legacy.NotRemoved",
-        "Не удалось удалить данные AI-DNS 3.x: {0}",
+        "Не удалось удалить данные AI-DNS 1.x: {0}",
     ),
     (
         "Recovery.Restoring",
@@ -583,7 +583,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Gui.Settings.AdvancedShow",
-        "Режим, свои серверы и сайты, перенос из 3.x. Нажмите, чтобы раскрыть.",
+        "Режим, свои серверы и сайты, перенос из 1.x. Нажмите, чтобы раскрыть.",
     ),
     ("Gui.Settings.AdvancedHide", "Нажмите, чтобы свернуть."),
     (
@@ -766,10 +766,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.Blocked", "Адреса, которые не использовать"),
     ("Gui.Settings.Pinned", "Предпочитаемый провайдер (его id):"),
     ("Gui.Settings.LogDir", "Папка для логов:"),
-    ("Gui.Settings.Import", "Перенос настроек из AI-DNS 3.x"),
+    ("Gui.Settings.Import", "Перенос настроек из AI-DNS 1.x"),
     (
         "Gui.Settings.ImportHint",
-        "Укажите папку, куда был распакован AI-DNS 3.x, чтобы перенести его настройки.",
+        "Укажите папку, куда был распакован AI-DNS 1.x, чтобы перенести его настройки.",
     ),
     ("Gui.Settings.ImportButton", "Перенести"),
     ("Gui.Settings.ImportFailed", "Не удалось прочитать {0}."),
@@ -794,10 +794,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Service.cursor", "Cursor"),
     (
         "Status.Legacy",
-        "Этот компьютер настроен AI-DNS 3.x. Включение возьмёт его настройки на себя, выключение их откатит.",
+        "Этот компьютер настроен AI-DNS 1.x. Включение возьмёт его настройки на себя, выключение их откатит.",
     ),
-    ("Gui.Card.Legacy", "Включён AI-DNS 3.x"),
-    ("Gui.Button.DisableLegacy", "Выключить AI-DNS 3.x"),
+    ("Gui.Card.Legacy", "Включён AI-DNS 1.x"),
+    ("Gui.Button.DisableLegacy", "Выключить AI-DNS 1.x"),
     ("Gui.Update.Available", "Вышла версия {0}"),
     ("Gui.Settings.CheckUpdates", "Сообщать о новых версиях"),
     (
@@ -852,7 +852,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Status.LegacyOn",
-        "Итог: AI-DNS 4 не включён, действуют настройки AI-DNS 3.x.",
+        "Итог: AI-DNS 2 не включён, действуют настройки AI-DNS 1.x.",
     ),
     (
         "Status.Leftovers",

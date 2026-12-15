@@ -2,7 +2,9 @@
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPOSITORY: &str = "https://github.com/Mahiron-hq/ai-dns";
-pub const RELEASES: &str = "https://github.com/Mahiron-hq/ai-dns/releases/latest";
+pub fn release_url(version: &str) -> String {
+    format!("{REPOSITORY}/releases/tag/v{version}")
+}
 
 /// The folder for what belongs to the user of the window: its place and the notification icon.
 pub fn user_dir() -> Option<std::path::PathBuf> {
@@ -44,6 +46,14 @@ mod tests {
         assert_eq!(
             aidns_core::catalog::verify_signature(BUNDLED_CATALOG, signature, &CATALOG_KEY),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn release_links_point_at_the_found_tag() {
+        assert_eq!(
+            release_url("2.1.0"),
+            "https://github.com/Mahiron-hq/ai-dns/releases/tag/v2.1.0"
         );
     }
 }

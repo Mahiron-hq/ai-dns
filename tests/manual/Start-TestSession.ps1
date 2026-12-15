@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Records a manual test session of AI-DNS 4: every action, the system state before and after it,
+    Records a manual test session of AI-DNS 2: every action, the system state before and after it,
     the differences, the AI-DNS logs and the tester's notes.
 
 .DESCRIPTION

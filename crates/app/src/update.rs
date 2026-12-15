@@ -1,8 +1,10 @@
-//! Asks GitHub for the latest release, so the window can say that a new version is out.
+//! Asks GitHub for the release list, so the window can say that a new version is out.
 
 use aidns_core::probe::{FetchRequest, Network};
 
-const LATEST: &str = "https://api.github.com/repos/Mahiron-hq/ai-dns/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/Mahiron-hq/ai-dns/releases?per_page=30";
+// A notice for old PowerShell copies; it is not a version of this line.
+const LEGACY_NOTICE: &str = "3.1.2";
 
 fn parts(version: &str) -> Option<(u64, u64, u64)> {
     let core = version.split(['-', '+']).next()?;
@@ -16,22 +18,42 @@ pub fn newer(candidate: &str, current: &str) -> bool {
     matches!((parts(candidate), parts(current)), (Some(a), Some(b)) if a > b)
 }
 
-/// The version of the latest release when it is newer than this build.
+/// The newest release when it is newer than this build.
 pub fn newer_release(network: &dyn Network, current: &str) -> Option<String> {
     let result = network
         .fetch(&[FetchRequest {
-            url: LATEST.into(),
-            max_bytes: 256 * 1024,
+            url: RELEASES.into(),
+            max_bytes: 512 * 1024,
             timeout_ms: 8000,
             allowed_hosts: vec!["api.github.com".into()],
         }])
         .into_iter()
         .next()
         .filter(|r| r.ok)?;
-    let release: serde_json::Value = serde_json::from_slice(&result.content).ok()?;
-    let tag = release.get("tag_name")?.as_str()?;
-    let version = tag.strip_prefix('v').unwrap_or(tag);
-    newer(version, current).then(|| version.to_string())
+    let releases: serde_json::Value = serde_json::from_slice(&result.content).ok()?;
+    releases
+        .as_array()?
+        .iter()
+        .filter(|release| {
+            !release
+                .get("draft")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+                && !release
+                    .get("prerelease")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+        })
+        .filter_map(|release| {
+            let tag = release.get("tag_name")?.as_str()?;
+            let version = tag.strip_prefix('v').unwrap_or(tag);
+            if version == LEGACY_NOTICE || !newer(version, current) {
+                return None;
+            }
+            Some((parts(version)?, version))
+        })
+        .max_by_key(|(key, _)| *key)
+        .map(|(_, version)| version.to_string())
 }
 
 #[cfg(test)]
@@ -54,7 +76,7 @@ mod tests {
             Vec::new()
         }
         fn fetch(&self, requests: &[FetchRequest]) -> Vec<FetchResult> {
-            assert_eq!(requests[0].url, LATEST);
+            assert_eq!(requests[0].url, RELEASES);
             vec![self.fetches.borrow_mut().pop_front().unwrap_or_default()]
         }
         fn system_resolve(&self, _: &[String]) -> Vec<Result<Vec<std::net::IpAddr>, String>> {
@@ -65,35 +87,38 @@ mod tests {
         }
     }
 
-    #[test]
-    fn compares_versions() {
-        assert!(newer("4.0.1", "4.0.0") && newer("10.0.0", "9.9.9"));
-        assert!(!newer("4.0.0", "4.0.0") && !newer("3.9.9", "4.0.0"));
-        assert!(!newer("4.1", "4.0.0") && !newer("x.y.z", "4.0.0") && !newer("4.0.0.1", "4.0.0"));
-        assert!(newer("4.1.0-beta", "4.0.0"));
+    fn releases(body: &str) -> FetchResult {
+        FetchResult {
+            ok: true,
+            status: Some(200),
+            content: body.as_bytes().to_vec(),
+            error: String::new(),
+        }
     }
 
     #[test]
-    fn reads_the_latest_tag() {
+    fn compares_versions() {
+        assert!(newer("2.0.1", "2.0.0") && newer("10.0.0", "9.9.9"));
+        assert!(!newer("2.0.0", "2.0.0") && !newer("1.9.9", "2.0.0"));
+        assert!(!newer("2.1", "2.0.0") && !newer("x.y.z", "2.0.0") && !newer("2.0.0.1", "2.0.0"));
+        assert!(newer("2.1.0-beta", "2.0.0"));
+    }
+
+    #[test]
+    fn reads_the_newest_release_and_ignores_the_bridge() {
         let net = TestNet::default();
         net.fetches.borrow_mut().extend([
-            FetchResult {
-                ok: true,
-                status: Some(200),
-                content: br#"{"tag_name":"v4.2.0"}"#.to_vec(),
-                error: String::new(),
-            },
-            FetchResult {
-                ok: true,
-                status: Some(200),
-                content: br#"{"tag_name":"v4.0.0"}"#.to_vec(),
-                error: String::new(),
-            },
+            releases(
+                r#"[{"tag_name":"v3.1.2"},{"tag_name":"v2.1.0"},{"tag_name":"v2.0.0"},
+                    {"tag_name":"v1.0.1"},{"tag_name":"v9.0.0","draft":true},
+                    {"tag_name":"v9.1.0","prerelease":true},{"tag_name":"nightly"}]"#,
+            ),
+            releases(r#"[{"tag_name":"v3.1.2"},{"tag_name":"v2.0.0"},{"tag_name":"v1.0.1"}]"#),
             FetchResult::default(),
         ]);
-        assert_eq!(newer_release(&net, "4.0.0"), Some("4.2.0".into()));
-        assert_eq!(newer_release(&net, "4.0.0"), None);
-        assert_eq!(newer_release(&net, "4.0.0"), None);
+        assert_eq!(newer_release(&net, "2.0.0"), Some("2.1.0".into()));
+        assert_eq!(newer_release(&net, "2.0.0"), None);
+        assert_eq!(newer_release(&net, "2.0.0"), None);
         assert!(net.dns(&[]).is_empty() && net.https(&[]).is_empty());
         assert!(net.system_resolve(&[]).is_empty() && !net.dns_intercepted());
     }

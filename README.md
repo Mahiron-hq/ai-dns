@@ -2,37 +2,34 @@
 
 # AI-DNS
 
-**Подбор рабочего smart DNS для ChatGPT, Claude, Gemini и других AI-сервисов с точным откатом**
-<br>
-**Finds a working smart DNS for ChatGPT, Claude, Gemini and other AI services, with exact rollback**
+---
 
-[![Release](https://img.shields.io/github/v/release/Mahiron-hq/ai-dns?style=flat-square&label=release)](https://github.com/Mahiron-hq/ai-dns/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/Mahiron-hq/ai-dns/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Mahiron-hq/ai-dns/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache%202.0-green?style=flat-square)](LICENSE)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-555?style=flat-square)](#установка)
+<p align="center">
+<b>Подбор рабочего smart DNS для ChatGPT, Claude, Gemini и других AI-сервисов с точным откатом</b><br>
+<b>Finds a working smart DNS for ChatGPT, Claude, Gemini and other AI services, with exact rollback</b>
+</p>
 
-### [Скачать / Download](https://github.com/Mahiron-hq/ai-dns/releases/latest)
+<p align="center">
+<a href="https://github.com/Mahiron-hq/ai-dns/releases"><img src="https://img.shields.io/github/v/release/Mahiron-hq/ai-dns?style=flat-square&filter=!v3.1.2" alt="Release"></a>
+<a href="https://github.com/Mahiron-hq/ai-dns/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mahiron-hq/ai-dns/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
+<a href="LICENSE"><img src="assets/badges/license.svg" alt="License"></a>
+<a href="#установка"><img src="assets/badges/platform.svg" alt="Platform"></a>
+<a href="https://www.rust-lang.org"><img src="assets/badges/rust.svg" alt="Rust"></a>
+</p>
 
-**[Русский](#русский)** · **[English](#english)**
+<p align="center">
+<a href="https://github.com/Mahiron-hq/ai-dns/releases"><img src="assets/badges/download.svg" alt="Download"></a>
+</p>
+
+<p align="center">
+<b><a href="#русский">Русский</a></b> · <b><a href="#english">English</a></b>
+</p>
 
 </div>
-
-| | |
-|---|---|
-| Платформы / Platforms | Windows 10 1809+ и 11 (x64, ARM64); Ubuntu 22.04+, Debian 12+, Fedora 40+, Mint 21+, Arch |
-| Лицензия / License | Apache-2.0 |
-| Скачать / Download | [Releases](https://github.com/Mahiron-hq/ai-dns/releases/latest) |
-| Языки / Languages | русский, English |
 
 ---
 
 ## Русский
-
-<div align="center">
-
-![Окно AI-DNS: включение, результат и настройки](docs/demo-ru.gif)
-
-</div>
 
 Smart DNS отвечает на запросы к сервисам с региональными ограничениями адресом своего прокси, и
 ChatGPT, Claude и Gemini видят регион прокси, а не ваш. Таких серверов много, они появляются и
@@ -44,6 +41,27 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 > регион, который видит сервис, но не ваш аккаунт: заблокированный аккаунт останется
 > заблокированным. Если провайдер сбрасывает соединения по имени сайта (фильтрация ТСПУ), DNS не
 > поможет, и AI-DNS прямо об этом скажет.
+
+<div align="center">
+
+<a href="docs/demo-ru.gif"><img src="docs/demo-ru.gif" width="800" alt="Окно AI-DNS: включение, результат и настройки"></a>
+
+</div>
+
+### Содержание
+
+- [Возможности](#возможности)
+- [Установка](#установка)
+- [Как пользоваться](#как-пользоваться)
+- [Что меняется в системе](#что-меняется-в-системе)
+- [Как это работает](#как-это-работает)
+- [zapret, GoodbyeDPI, VPN](#zapret-goodbyedpi-vpn)
+- [Переход с 1.x](#переход-с-1x)
+- [Частые вопросы](#частые-вопросы)
+- [Благодарности](#благодарности)
+- [Изменения](#изменения)
+- [Конфиденциальность и безопасность](#конфиденциальность-и-безопасность)
+- [Сборка из исходников](#сборка-из-исходников)
 
 ### Возможности
 
@@ -64,7 +82,7 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 ### Установка
 
 **Windows.** Скачайте `ai-dns-<версия>-windows-x64-setup.exe` (или `-arm64-setup.exe` для
-компьютеров на ARM) из [последнего релиза](https://github.com/Mahiron-hq/ai-dns/releases/latest) и
+компьютеров на ARM) из [раздела релизов](https://github.com/Mahiron-hq/ai-dns/releases) и
 запустите. Без установки: архив `ai-dns-<версия>-windows-x64.zip`, распакуйте и запустите
 `AI-DNS.exe`.
 
@@ -107,7 +125,7 @@ AI-сервисами, открытую страницу достаточно о
 «не нужен»), запуск и окно (автозапуск, что делать при сворачивании – оставить на панели задач или
 убрать к часам, выключение при выходе), автопроверка, язык и помощь. Внизу свёрнут раздел
 «Дополнительно»: режим применения, что менять в системе, записи `hosts`, свои домены и серверы,
-исключённые адреса, закреплённый провайдер, папка логов и перенос настроек из 3.x.
+исключённые адреса, закреплённый провайдер, папка логов и перенос настроек из 1.x.
 
 **Автопроверка** выключена, пока вы её не включите, и идёт, только пока AI-DNS включён. В Windows
 проверки делает значок возле часов: после запуска, каждые несколько часов и один раз после
@@ -124,7 +142,7 @@ AI-сервисами, открытую страницу достаточно о
 стоят «по возможности»; Microsoft Copilot и Grok не проверяются, пока вы их не включите.
 
 **Командная строка** (`ai-dns` в установленной версии для Windows и в Linux; в переносном архиве
-для Windows — `ai-dns-cli.exe`). Установщик кладёт команду `ai-dns.exe` в подпапку `bin` и
+для Windows – `ai-dns-cli.exe`). Установщик кладёт команду `ai-dns.exe` в подпапку `bin` и
 добавляет её в системный `PATH`, поэтому после установки `ai-dns` работает в любой консоли; при
 удалении запись убирается:
 
@@ -183,11 +201,11 @@ AI-DNS не трогает DNS адаптеров и направляет чер
 через zapret мимо прокси. Включённый VPN может вести трафик в обход smart DNS, об этом тоже будет
 предупреждение.
 
-### Переход с 3.x
+### Переход с 1.x
 
-Ставьте 4.0 поверх. Окно покажет, что включён AI-DNS 3.x: при первом включении или выключении
-программа примет изменения 3.x под свой учёт, и «Выключить» вернёт и их. Настройки 3.x переносятся в «Дополнительно» → «Перенос настроек из AI-DNS 3.x».
-Старую папку 3.x после этого можно удалить.
+Ставьте 2.0 поверх. Окно покажет, что включён AI-DNS 1.x: при первом включении или выключении
+программа примет изменения 1.x под свой учёт, и «Выключить» вернёт и их. Настройки 1.x переносятся
+в «Дополнительно» → «Перенос настроек из AI-DNS 1.x». Старую папку 1.x после этого можно удалить.
 
 ### Частые вопросы
 
@@ -209,26 +227,26 @@ Gemini помечается как «скорее всего работает»,
 **Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
 Windows или пакетный менеджер. Удаление само выполняет выключение (если оно не удалось, удаление останавливается), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, удалять ли настройки и журналы. Ярлык «Удалить AI-DNS» лежит и в папке установки.
 
-### Сборка из исходников
+### Благодарности
 
-Нужен Rust stable. `cargo build --release -p ai-dns` собирает `AI-DNS` и `ai-dns-cli`,
-`cargo test --workspace` запускает тесты, `cargo run -p xtask -- dist` собирает файлы релиза
-(в Windows нужен [Inno Setup 6](https://jrsoftware.org/isinfo.php)). В Linux для окна нужны
-`libxkbcommon-dev` и `libwayland-dev`.
+Идея Linux-версии впервые появилась в форке [Zortran/ai-dns](https://github.com/Zortran/ai-dns),
+спасибо его автору. Linux-версия в AI-DNS 2.0 написана заново, с учётом опыта этого форка.
+
+### Изменения
+
+Все изменения по версиям – в [CHANGELOG.md](CHANGELOG.md).
 
 ### Конфиденциальность и безопасность
 
 Программа ничего не отправляет автору: см. [PRIVACY.md](PRIVACY.md). Об уязвимостях сообщайте по
 [SECURITY.md](SECURITY.md), как помочь проекту – в [CONTRIBUTING.md](CONTRIBUTING.md).
 
-### Благодарности
+### Сборка из исходников
 
-Идея Linux-версии впервые появилась в форке [Zortran/ai-dns](https://github.com/Zortran/ai-dns),
-спасибо его автору. Linux-версия в AI-DNS 4.0 написана заново, с учётом опыта этого форка.
-
-### Изменения
-
-Все изменения по версиям – в [CHANGELOG.md](CHANGELOG.md).
+Нужен Rust stable. `cargo build --release -p ai-dns` собирает `AI-DNS` и `ai-dns-cli`,
+`cargo test --workspace` запускает тесты, `cargo run -p xtask -- dist` собирает файлы релиза
+(в Windows нужен [Inno Setup 6](https://jrsoftware.org/isinfo.php)). В Linux для окна нужны
+`libxkbcommon-dev` и `libwayland-dev`.
 
 ---
 
@@ -245,6 +263,21 @@ programs changed.
 > DNS changes the region a service sees, not your account: a blocked account stays blocked. If
 > your provider resets connections by site name (DPI filtering), DNS cannot help, and AI-DNS says
 > so.
+
+### Contents
+
+- [Features](#features)
+- [Install](#install)
+- [Usage](#usage)
+- [What changes in the system](#what-changes-in-the-system)
+- [How it works](#how-it-works)
+- [zapret, GoodbyeDPI, VPN](#zapret-goodbyedpi-vpn)
+- [Moving from 1.x](#moving-from-1x)
+- [FAQ](#faq)
+- [Thanks](#thanks)
+- [Changelog](#changelog)
+- [Privacy and security](#privacy-and-security)
+- [Build from source](#build-from-source)
 
 ### Features
 
@@ -264,8 +297,8 @@ programs changed.
 ### Install
 
 **Windows.** Download `ai-dns-<version>-windows-x64-setup.exe` (or `-arm64-setup.exe` for ARM
-computers) from the [latest release](https://github.com/Mahiron-hq/ai-dns/releases/latest) and run
-it. Portable: unpack `ai-dns-<version>-windows-x64.zip` and run `AI-DNS.exe`.
+computers) from the [releases page](https://github.com/Mahiron-hq/ai-dns/releases) and run it.
+Portable: unpack `ai-dns-<version>-windows-x64.zip` and run `AI-DNS.exe`.
 
 **Linux.** Install the `.deb` (Ubuntu, Debian, Mint) or `.rpm` (Fedora) package as usual, for
 example `sudo apt install ./ai-dns-<version>-linux-x64.deb`. Other systems can use the `.tar.gz`
@@ -306,7 +339,7 @@ could replace the file and get administrator rights.
 window (autostart, whether minimizing keeps the window on the taskbar or hides it next to the
 clock, turning off on quit), automatic checks, language and help. The "Advanced" section at the
 bottom is folded: apply mode, what to change in the system, `hosts` entries, your own domains and
-servers, excluded addresses, a pinned provider, the log folder and import of 3.x settings.
+servers, excluded addresses, a pinned provider, the log folder and import of 1.x settings.
 
 **Automatic checks** are off until you switch them on, and run only while AI-DNS is on. On Windows
 the icon runs them: after it starts, every few hours and once after a VPN is turned off. No window
@@ -383,11 +416,12 @@ zapret host list contains a service domain, the program warns that those connect
 zapret and bypass the proxy. A connected VPN may route traffic around the smart DNS, which is
 reported too.
 
-### Moving from 3.x
+### Moving from 1.x
 
-Install 4.0 over it. The window shows that AI-DNS 3.x is on: the first "Turn on" or "Turn off" takes
-the 3.x changes into the program's own record, and "Turn off" reverts them as well. 3.x settings can be imported in "Advanced" → "Settings of AI-DNS 3.x".
-The old 3.x folder can then be deleted.
+Install 2.0 over it. The window shows that AI-DNS 1.x is on: the first "Turn on" or "Turn off"
+takes the 1.x changes into the program's own record, and "Turn off" reverts them as well. 1.x
+settings can be imported in "Advanced" → "Settings of AI-DNS 1.x". The old 1.x folder can then be
+deleted.
 
 ### FAQ
 
@@ -410,6 +444,21 @@ or with your package manager. Uninstalling turns AI-DNS off by itself (and stops
 autostart, the check timer and the `PATH` entry, and asks whether to delete settings and logs. An "Uninstall AI-DNS"
 shortcut is also in the install folder.
 
+### Thanks
+
+The idea of a Linux version first appeared in the [Zortran/ai-dns](https://github.com/Zortran/ai-dns)
+fork, thanks to its author. The Linux version in AI-DNS 2.0 is written from scratch, building on the
+experience of that fork.
+
+### Changelog
+
+All changes by version are in [CHANGELOG.md](CHANGELOG.md).
+
+### Privacy and security
+
+The program sends nothing to the author: see [PRIVACY.md](PRIVACY.md). Report vulnerabilities as
+described in [SECURITY.md](SECURITY.md); how to help is in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ### Build from source
 
 Requires stable Rust. `cargo build --release -p ai-dns` builds `AI-DNS` and `ai-dns-cli`,
@@ -417,25 +466,16 @@ Requires stable Rust. `cargo build --release -p ai-dns` builds `AI-DNS` and `ai-
 (on Windows it needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)). On Linux the window needs
 `libxkbcommon-dev` and `libwayland-dev`.
 
-### Privacy and security
+---
 
-The program sends nothing to the author: see [PRIVACY.md](PRIVACY.md). Report vulnerabilities as
-described in [SECURITY.md](SECURITY.md); how to help is in [CONTRIBUTING.md](CONTRIBUTING.md).
+## License / Лицензия
 
-### Thanks
-
-The idea of a Linux version first appeared in the [Zortran/ai-dns](https://github.com/Zortran/ai-dns)
-fork, thanks to its author. The Linux version in AI-DNS 4.0 is written from scratch, building on the
-experience of that fork.
-
-### Changelog
-
-All changes by version are in [CHANGELOG.md](CHANGELOG.md).
+- Код / Code: [Apache License 2.0](LICENSE)
 
 ---
 
-## License
-
-[Apache License 2.0](LICENSE). Copyright © 2026 Lev Burmistrov (Mahiron-hq).
-
-Contact: Mahiron.HQ@protonmail.com | t.me/mahiron_hq
+<div align="center">
+<sub>Copyright © 2026 Lev Burmistrov (Mahiron-hq)</sub>
+<br>
+<sub>Mahiron.HQ@protonmail.com | <a href="https://t.me/mahiron_hq">t.me/mahiron_hq</a></sub>
+</div>

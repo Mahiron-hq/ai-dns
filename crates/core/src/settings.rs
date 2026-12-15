@@ -1,5 +1,5 @@
 //! User settings: the document format, strict validation with a report of every dropped value,
-//! and migration from the settings.json of AI-DNS 3.x.
+//! and migration from the settings.json of AI-DNS 1.x.
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -177,7 +177,7 @@ pub enum Damage {
 pub struct Loaded {
     pub settings: Settings,
     pub issues: Vec<Issue>,
-    /// Read from a 3.x file; the caller saves the new format once.
+    /// Read from a 1.x file; the caller saves the new format once.
     pub migrated: bool,
 }
 
@@ -698,9 +698,9 @@ mod tests {
     }
 
     #[test]
-    fn migrates_3x_files() {
+    fn migrates_1x_files() {
         let old = r#"{ "schemaVersion": 1, "language": "ru", "logDirectory": "", "waitSeconds": 20, "checkUpdates": false,
-            "dismissedVersion": "3.1.0", "lastUpdateCheck": "2026-10-28T11:07:06Z",
+            "dismissedVersion": "1.0.0", "lastUpdateCheck": "2026-10-28T11:07:06Z",
             "flags": { "testOnly": false, "trace": true }, "system": { "disableIpv6": false, "browserPolicies": true, "hosts": false, "nrpt": true, "doh": false },
             "services": { "gemini": "Off" }, "customServices": [ { "domain": "perplexity.ai", "mode": "Required" } ],
             "customResolvers": ["83.220.169.155"], "blockedProviders": ["xbox"], "blockedAddresses": [], "pinnedProvider": "comss", "blocking": [] }"#;

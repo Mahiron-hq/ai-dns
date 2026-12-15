@@ -72,8 +72,8 @@ fn open_ledger(deps: &mut Deps, read_only: bool) -> Result<Ledger, Outcome> {
     }
 }
 
-/// Takes over what AI-DNS 2.x and 3.x recorded in their data directory, and their NRPT rules and
-/// hosts markers, so 4.0 can roll them back.
+/// Takes over what AI-DNS 1.x and older builds recorded in their data directory, and their NRPT
+/// rules and hosts markers, so AI-DNS 2 can roll them back.
 pub fn adopt_legacy(deps: &mut Deps, ledger: &mut Ledger) -> bool {
     let Some(dir) = deps.platform.legacy_dir() else {
         return false;

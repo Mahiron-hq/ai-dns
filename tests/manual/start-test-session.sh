@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Records a manual test session of AI-DNS 4 on Linux; see TESTING.md. Run as root.
+# Records a manual test session of AI-DNS 2 on Linux; see TESTING.md. Run as root.
 set -u
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"

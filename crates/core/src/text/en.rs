@@ -259,12 +259,12 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Legacy.Adopted",
-        "Settings changed by AI-DNS 3.x were found: {0}; AI-DNS 4 takes them over.",
+        "Settings changed by AI-DNS 1.x were found: {0}; AI-DNS 2 takes them over.",
     ),
-    ("Legacy.Removed", "The data of AI-DNS 3.x was removed."),
+    ("Legacy.Removed", "The data of AI-DNS 1.x was removed."),
     (
         "Legacy.NotRemoved",
-        "The data of AI-DNS 3.x could not be removed: {0}",
+        "The data of AI-DNS 1.x could not be removed: {0}",
     ),
     (
         "Recovery.Restoring",
@@ -595,7 +595,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Gui.Settings.AdvancedShow",
-        "Mode, your own servers and sites, import from 3.x. Click to open.",
+        "Mode, your own servers and sites, import from 1.x. Click to open.",
     ),
     ("Gui.Settings.AdvancedHide", "Click to close."),
     (
@@ -769,10 +769,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.Blocked", "Never use these addresses"),
     ("Gui.Settings.Pinned", "Preferred provider id:"),
     ("Gui.Settings.LogDir", "Log folder:"),
-    ("Gui.Settings.Import", "Settings of AI-DNS 3.x"),
+    ("Gui.Settings.Import", "Settings of AI-DNS 1.x"),
     (
         "Gui.Settings.ImportHint",
-        "Enter the folder where AI-DNS 3.x was unpacked to take its settings over.",
+        "Enter the folder where AI-DNS 1.x was unpacked to take its settings over.",
     ),
     ("Gui.Settings.ImportButton", "Import"),
     ("Gui.Settings.ImportFailed", "{0} could not be read."),
@@ -797,10 +797,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Service.cursor", "Cursor"),
     (
         "Status.Legacy",
-        "AI-DNS 3.x has changed this computer. Turning on takes its settings over; turning off rolls them back.",
+        "AI-DNS 1.x has changed this computer. Turning on takes its settings over; turning off rolls them back.",
     ),
-    ("Gui.Card.Legacy", "AI-DNS 3.x is on"),
-    ("Gui.Button.DisableLegacy", "Turn AI-DNS 3.x off"),
+    ("Gui.Card.Legacy", "AI-DNS 1.x is on"),
+    ("Gui.Button.DisableLegacy", "Turn AI-DNS 1.x off"),
     ("Gui.Update.Available", "Version {0} is out"),
     ("Gui.Settings.CheckUpdates", "Tell me about new versions"),
     (
@@ -855,7 +855,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Status.LegacyOn",
-        "Result: AI-DNS 4 is not on; the settings of AI-DNS 3.x are in effect.",
+        "Result: AI-DNS 2 is not on; the settings of AI-DNS 1.x are in effect.",
     ),
     (
         "Status.Leftovers",

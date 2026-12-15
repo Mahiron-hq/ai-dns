@@ -4,11 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [4.0.0] - Unreleased
+## [2.0.0] - 2026-12-15
 
 AI-DNS is rewritten in Rust and now runs on Windows and Linux. The idea of a Linux version first
 appeared in the [Zortran/ai-dns](https://github.com/Zortran/ai-dns) fork, thanks to its author; the
-Linux version in 4.0 is written from scratch, building on the experience of that fork.
+Linux version in 2.0 is written from scratch, building on the experience of that fork.
 
 ### Added
 
@@ -61,6 +61,10 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 
 ### Changed
 
+- The version numbering was reset: the old PowerShell releases are 1.0.0 and 1.0.1, and this
+  version is 2.0.0.
+- The update check reads the list of releases and ignores the 3.1.2 notice meant for old PowerShell
+  copies.
 - A backup resolver is used only if it opens the same services as the main one. When a check
   fails after applying, AI-DNS retries without the backup, then with the next resolver, and rolls
   everything back if none works. Update rolls back the same way.
@@ -70,8 +74,8 @@ Linux version in 4.0 is written from scratch, building on the experience of that
   tiny one at the next start.
 - Every change is recorded before it is made and confirmed after, in `ledger.json`. Rollback
   reverts a setting only while it still holds the value AI-DNS set; an interrupted run is rolled
-  back first by the next one. Changes made by 2.x and 3.x are taken over by
-  the first Enable or Disable.
+  back first by the next one. Changes made by 1.x and older builds are taken over
+  by the first Enable or Disable.
 - Settings moved to `%ProgramData%\AI-DNS\settings.json` (Windows) and `/etc/ai-dns/settings.json`
   (Linux) and can be changed by administrators only.
 - Gemini is reported as "probably works": its web app checks the region again after sign-in,
@@ -99,12 +103,12 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 
 ### Removed
 
-- The PowerShell version. `src/providers.json` stays for six months so that 3.x copies keep
+- The PowerShell version. `src/providers.json` stays for six months so that 1.x copies keep
   receiving provider updates.
 - The DoH template of Shecan, whose certificate has expired.
 - The providers GeoHide EU, Astracat, XyZ DNS and Begzar, which no longer answer.
 
-## [3.1.1] - 2026-11-26
+## [1.0.1] - 2026-11-26
 
 ### Fixed
 
@@ -132,7 +136,7 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - The release archive is named `ai-dns-<version>-windows.zip`, and its checksum is in
   `SHA256SUMS.txt`.
 
-## [3.1.0] - 2026-10-22
+## [1.0.0] - 2026-10-22
 
 ### Added
 
@@ -168,7 +172,7 @@ Linux version in 4.0 is written from scratch, building on the experience of that
   reports how many adapters a real rollback would change.
 - A dry-run rollback counted every browser policy twice.
 
-## [3.0.0] - 2026-10-20
+## [0.9.0] - 2026-10-20
 
 ### Added
 
@@ -207,12 +211,12 @@ Linux version in 4.0 is written from scratch, building on the experience of that
   disabled, and the file keeps its encoding and line endings.
 - Native commands no longer turn their stderr output into script errors.
 
-### Migration from 2.x
+### Migration from earlier versions
 
-Machines enabled by 2.x can be rolled back by 3.0: the backup format is read as before. IPv6 that
-2.x left disabled is reported, and `-EnableIPv6` turns it back on.
+Machines enabled by earlier versions can be rolled back by 0.9.0: the backup format is read as
+before. IPv6 that earlier versions left disabled is reported, and `-EnableIPv6` turns it back on.
 
-[4.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v4.0.0
-[3.1.1]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v3.1.1
-[3.1.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v3.1.0
-[3.0.0]: https://github.com/Mahiron-hq/ai-dns/tree/c771289
+[2.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v2.0.0
+[1.0.1]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v1.0.1
+[1.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v1.0.0
+[0.9.0]: https://github.com/Mahiron-hq/ai-dns/tree/c771289

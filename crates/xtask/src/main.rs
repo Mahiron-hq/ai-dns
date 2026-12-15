@@ -1,7 +1,7 @@
 //! Maintainer tasks: `cargo run -p xtask -- <task>`.
 //!
 //! keygen        creates the catalog signing key in %USERPROFILE%\.ai-dns (or ~/.ai-dns) once
-//! sign-catalog  validates and signs catalog/providers.json and copies it for AI-DNS 3.x
+//! sign-catalog  validates and signs catalog/providers.json and copies it for AI-DNS 1.x
 //! dist          builds the release files for this system into dist/ with SHA256SUMS.txt
 
 use std::fs;
@@ -89,7 +89,7 @@ fn sign_catalog() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     fs::write(root.join("src").join("providers.json"), &content).map_err(|e| e.to_string())?;
     println!(
-        "Signed {} providers; src/providers.json updated for AI-DNS 3.x.",
+        "Signed {} providers; src/providers.json updated for AI-DNS 1.x.",
         parsed.providers.len()
     );
     Ok(())
