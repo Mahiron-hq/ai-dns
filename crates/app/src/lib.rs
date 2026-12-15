@@ -12,6 +12,7 @@ pub mod netwatch;
 pub mod report;
 pub mod runner;
 pub mod schedule;
+pub mod secret;
 pub mod status_cache;
 pub mod timeline;
 pub mod toast;

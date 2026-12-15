@@ -624,6 +624,7 @@ pub const TABLE: &[(&str, &str)] = &[
         "Gui.Found",
         "Congratulmeowlations! You found me. I will keep an eye on security here, do not worry, meow~",
     ),
+    ("Gui.Found.Close", "Close"),
     ("Gui.Button.Stop", "Stop"),
     ("Gui.Button.Stopping", "Stopping..."),
     ("Gui.Outcome.Success", "Done."),

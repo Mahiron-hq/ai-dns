@@ -151,6 +151,16 @@ pub fn run_check(
     repair_allowed: bool,
     vpn: bool,
 ) -> CheckResult {
+    run_check_status(context, stop, repair_allowed, vpn).0
+}
+
+/// Same as `run_check`, also returning the status seen for the window's cache.
+pub fn run_check_status(
+    context: &Context,
+    stop: &AtomicBool,
+    repair_allowed: bool,
+    vpn: bool,
+) -> (CheckResult, Option<aidns_core::flow::status::Status>) {
     let mut state = runner::settings(context.platform);
     let mut quiet = ConsoleReporter {
         lang: context.lang,
@@ -171,21 +181,22 @@ pub fn run_check(
         &mut state,
     );
     let Some(status) = status.status else {
-        return if status.outcome == Outcome::Busy {
+        let result = if status.outcome == Outcome::Busy {
             CheckResult::Busy
         } else {
             CheckResult::Broken
         };
+        return (result, None);
     };
     if status.applied.is_none() {
-        return CheckResult::NotEnabled;
+        return (CheckResult::NotEnabled, Some(status));
     }
     if status.required_failing == 0 {
-        return CheckResult::AllWork;
+        return (CheckResult::AllWork, Some(status));
     }
     let may_repair = vpn || (state.settings.auto_check.repair && repair_allowed);
     if !may_repair || stop.load(Ordering::Relaxed) {
-        return CheckResult::Broken;
+        return (CheckResult::Broken, Some(status));
     }
     let options = Options {
         now: aidns_system::unix_now(),
@@ -199,11 +210,67 @@ pub fn run_check(
         &mut answers,
         &mut state,
     );
-    match result.outcome {
+    let check = match result.outcome {
         Outcome::Success if vpn => CheckResult::Adapted,
         Outcome::Success => CheckResult::Repaired,
         _ => CheckResult::StillBroken,
-    }
+    };
+    let status = if result.outcome == Outcome::Success {
+        runner::run(
+            Action::Status,
+            Options::default(),
+            context,
+            &mut quiet,
+            &mut answers,
+            &mut state,
+        )
+        .status
+        .or(Some(status))
+    } else {
+        Some(status)
+    };
+    (check, status)
+}
+
+/// Linux has no tray process, so the window keeps the status fresh every 15 minutes.
+#[cfg(not(windows))]
+pub fn start_background() {
+    use std::time::Duration;
+
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(120));
+        let mut off_checked = false;
+        loop {
+            let platform = aidns_system::current();
+            let on = is_on(platform.as_ref());
+            let run = if on {
+                off_checked = false;
+                true
+            } else if !off_checked {
+                off_checked = true;
+                true
+            } else {
+                false
+            };
+            if run && let Ok(network) = aidns_probe::LiveNetwork::system() {
+                let lang = crate::lang::resolve(
+                    None,
+                    runner::settings(platform.as_ref()).settings.language,
+                );
+                let context = Context {
+                    platform: platform.as_ref(),
+                    network: &network,
+                    lang,
+                    schedule: &|_, _| Ok(()),
+                };
+                let (_, status) = run_check_status(&context, &AtomicBool::new(false), false, false);
+                if let Some(status) = &status {
+                    crate::status_cache::remember(platform.as_ref(), status);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(15 * 60));
+        }
+    });
 }
 
 /// The command-line check: no window, a notification when something needs attention.
@@ -219,12 +286,15 @@ pub fn check(platform: &dyn Platform, lang: Lang) -> i32 {
         // The check never changes its own task.
         schedule: &|_, _| Ok(()),
     };
-    let result = run_check(
+    let (result, status) = run_check_status(
         &context,
         &AtomicBool::new(false),
         crate::elevate::is_elevated(),
         false,
     );
+    if let Some(status) = &status {
+        crate::status_cache::remember(platform, status);
+    }
     report_check(result, lang);
     match result {
         CheckResult::AllWork

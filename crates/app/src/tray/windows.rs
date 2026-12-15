@@ -76,8 +76,13 @@ impl Host for SystemHost {
                 schedule: &crate::schedule::apply,
             };
             let done = match work {
-                Work::Check { repair, vpn } => {
-                    Done::Check(crate::schedule::run_check(&context, &stop, repair, vpn))
+                Work::Check { repair, vpn, .. } => {
+                    let (result, status) =
+                        crate::schedule::run_check_status(&context, &stop, repair, vpn);
+                    if let Some(status) = &status {
+                        crate::status_cache::remember(platform.as_ref(), status);
+                    }
+                    Done::Check(result)
                 }
                 Work::Enable | Work::Disable => Done::Action(change(&context, work, stop)),
             };
@@ -525,6 +530,7 @@ mod tests {
                 Work::Check {
                     repair: false,
                     vpn: false,
+                    silent: false,
                 },
                 Arc::default(),
             )

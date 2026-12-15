@@ -1,6 +1,7 @@
 //! The window: the state with one big button, the services, settings on one page and a
 //! first-run guide.
 
+mod blur;
 mod geometry;
 mod main_view;
 pub mod settings_view;
@@ -117,6 +118,9 @@ pub struct App {
     taps: u8,
     stopping: bool,
     vpn: Option<String>,
+    found: bool,
+    cat: Option<egui::TextureHandle>,
+    backdrop: blur::Backdrop,
 }
 
 impl App {
@@ -168,6 +172,9 @@ impl App {
             taps: 0,
             stopping: false,
             vpn,
+            found: false,
+            cat: None,
+            backdrop: blur::Backdrop::default(),
             store,
         }
     }
@@ -276,9 +283,16 @@ impl App {
         self.looked = std::time::Instant::now();
         self.vpn = self.store.vpn();
         let now = self.store.stamp();
-        if self.job.is_none() && self.screen == Screen::Main && now != self.seen {
+        if self.job.is_some() || self.screen != Screen::Main {
+            return;
+        }
+        if now != self.seen {
             self.seen = now;
             self.start(ctx, Action::Status, Options::default());
+        } else if let Some(status) = self.store.cached_status()
+            && self.status.as_ref() != Some(&status)
+        {
+            self.status = Some(status);
         }
     }
 
@@ -401,6 +415,10 @@ impl App {
                     .sense(egui::Sense::click());
             if ui.add(version).clicked() {
                 self.taps = self.taps.saturating_add(1);
+                if self.taps >= 5 {
+                    self.taps = 0;
+                    self.found = true;
+                }
             }
             if self.screen == Screen::Main {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -412,9 +430,6 @@ impl App {
                 });
             }
         });
-        if self.taps >= 5 {
-            widgets::muted(ui, &self.t("Gui.Found"));
-        }
     }
 
     fn watch_window(&mut self, tracker: geometry::Tracker) {
@@ -521,6 +536,7 @@ impl eframe::App for App {
                 }
             });
         self.dialog(ctx);
+        self.secret_popup(ctx);
     }
 }
 
@@ -546,6 +562,8 @@ fn desktop() -> Option<geometry::Desktop> {
 
 /// Opens the main window.
 pub fn run_window() -> i32 {
+    #[cfg(not(windows))]
+    crate::schedule::start_background();
     #[cfg(windows)]
     let _only = {
         let name = format!(

@@ -38,7 +38,8 @@ pub trait Store {
     }
 }
 
-const STATUS_MAX_AGE: u64 = 120;
+/// The background check refreshes the status every 15 minutes.
+const STATUS_MAX_AGE: u64 = 16 * 60;
 
 pub struct SystemStore;
 
@@ -97,13 +98,7 @@ impl Store for SystemStore {
     }
 
     fn stamp(&self) -> String {
-        let platform = aidns_system::current();
-        aidns_core::flow::load_ledger(platform.as_ref())
-            .map(|l| {
-                let applied = l.applied.map(|a| a.time).unwrap_or_default();
-                format!("{applied}|{}", l.records.len())
-            })
-            .unwrap_or_default()
+        crate::status_cache::stamp(aidns_system::current().as_ref())
     }
 
     fn vpn(&self) -> Option<String> {

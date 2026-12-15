@@ -33,7 +33,11 @@ pub struct Snapshot {
 pub enum Work {
     Enable,
     Disable,
-    Check { repair: bool, vpn: bool },
+    Check {
+        repair: bool,
+        vpn: bool,
+        silent: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,16 +53,22 @@ pub trait Host {
 }
 
 const FIRST_DELAY: u64 = 120;
+const REFRESH_EVERY: u64 = 15 * 60;
 const VPN_DELAY: u64 = 10;
 const QUIET: u64 = 300;
 
-/// Decides when the next unattended check runs. Nothing runs while a VPN carries the traffic.
-/// Turning the VPN off is checked even when the periodic check is off.
+/// Decides when the next unattended check runs. The status is refreshed silently every 15
+/// minutes while AI-DNS is on, and once when it is off. Periodic checks notify and repair by
+/// the auto-check settings; nothing re-picks while a VPN carries the traffic.
 #[derive(Debug, Default)]
 pub struct Planner {
     seen: bool,
     stamp: String,
     vpn: bool,
+    was_on: bool,
+    off_checked: bool,
+    off_due: Option<u64>,
+    refresh_due: Option<u64>,
     period_due: Option<u64>,
     vpn_due: Option<u64>,
     last: Option<u64>,
@@ -66,6 +76,8 @@ pub struct Planner {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Due {
+    Refresh,
+    Off,
     Periodic,
     Vpn,
 }
@@ -77,17 +89,44 @@ impl Planner {
         let applied_again = self.stamp != snapshot.stamp;
         self.stamp.clone_from(&snapshot.stamp);
         let was_vpn = std::mem::replace(&mut self.vpn, snapshot.vpn);
+        let was_on = std::mem::replace(&mut self.was_on, snapshot.on);
         if !snapshot.on {
+            self.refresh_due = None;
             self.period_due = None;
             self.vpn_due = None;
-            return None;
+            if was_on {
+                self.off_checked = false;
+                self.off_due = None;
+            }
+            if self.off_checked {
+                return None;
+            }
+            let due = *self.off_due.get_or_insert(now + FIRST_DELAY);
+            if now < due {
+                return None;
+            }
+            self.off_checked = true;
+            self.off_due = None;
+            self.last = Some(now);
+            return Some(Due::Off);
         }
+        self.off_checked = false;
+        self.off_due = None;
+        self.refresh_due = Some(if first {
+            now + FIRST_DELAY
+        } else if applied_again {
+            // Applying has just checked the services.
+            now + REFRESH_EVERY
+        } else {
+            self.refresh_due
+                .unwrap_or(now + REFRESH_EVERY)
+                .min(now + REFRESH_EVERY)
+        });
         let period = u64::from(snapshot.interval_hours) * 3600;
         self.period_due = if snapshot.auto_check {
             Some(match self.period_due {
                 Some(due) if !applied_again => due.min(now + period),
                 _ if first => now + FIRST_DELAY,
-                // Applying has just checked the services.
                 _ => now + period,
             })
         } else {
@@ -95,28 +134,38 @@ impl Planner {
         };
         if snapshot.vpn {
             self.vpn_due = None;
-            return None;
-        }
-        if was_vpn {
+        } else if was_vpn {
             let soon = (now + VPN_DELAY).max(self.last.map_or(0, |last| last + QUIET));
             self.vpn_due = Some(soon);
         }
-        let due = match (self.period_due, self.vpn_due) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }?;
-        if now < due {
+        let auto_due = if snapshot.vpn || self.vpn_due.is_some() {
+            None
+        } else {
+            self.period_due
+        };
+        let next = [self.refresh_due, auto_due, self.vpn_due]
+            .into_iter()
+            .flatten()
+            .min()?;
+        if now < next {
             return None;
         }
+        let due = if self.vpn_due.is_some_and(|d| now >= d) {
+            Due::Vpn
+        } else if auto_due.is_some_and(|d| now >= d) {
+            Due::Periodic
+        } else {
+            Due::Refresh
+        };
         self.last = Some(now);
-        if self.period_due.is_some_and(|d| now >= d) {
+        self.refresh_due = Some(now + REFRESH_EVERY);
+        if due != Due::Refresh && self.period_due.is_some_and(|d| now >= d) {
             self.period_due = Some(now + period);
         }
-        if self.vpn_due.is_some_and(|d| now >= d) {
+        if due == Due::Vpn {
             self.vpn_due = None;
-            return Some(Due::Vpn);
         }
-        Some(Due::Periodic)
+        Some(due)
     }
 }
 
@@ -177,6 +226,7 @@ pub struct Tray<H: Host> {
     read_at: u64,
     running: Option<Running>,
     broken: bool,
+    notified: bool,
     leaving: Leaving,
 }
 
@@ -193,6 +243,7 @@ impl<H: Host> Tray<H> {
             read_at: 0,
             running: None,
             broken: false,
+            notified: false,
             leaving: Leaving::No,
         }
     }
@@ -206,10 +257,16 @@ impl<H: Host> Tray<H> {
         if let Some(due) = self.planner.tick(now, &self.snapshot)
             && self.idle()
         {
+            let (repair, vpn, silent) = match due {
+                Due::Refresh | Due::Off => (false, false, true),
+                Due::Periodic => (true, false, false),
+                Due::Vpn => (true, true, false),
+            };
             self.start(
                 Work::Check {
-                    repair: true,
-                    vpn: due == Due::Vpn,
+                    repair,
+                    vpn,
+                    silent,
                 },
                 false,
             );
@@ -242,6 +299,7 @@ impl<H: Host> Tray<H> {
         let next = self.host.snapshot();
         if next.stamp != self.snapshot.stamp || !next.on {
             self.broken = false;
+            self.notified = false;
         }
         self.snapshot = next;
     }
@@ -286,27 +344,40 @@ impl<H: Host> Tray<H> {
             Leaving::No | Leaving::Now => {}
         }
         let was_broken = self.broken;
+        let was_reported = self.notified;
         let key = match done {
             Done::Check(result) => {
                 self.broken = matches!(result, CheckResult::Broken | CheckResult::StillBroken);
-                let quiet = running.asked || self.snapshot.auto_check;
                 if result == CheckResult::Busy {
                     self.broken = was_broken;
+                } else if !self.broken {
+                    self.notified = false;
                 }
-                match result {
-                    CheckResult::Adapted => Some("Check.Adapted"),
-                    CheckResult::Repaired if quiet => Some("Check.Repaired"),
-                    // An unattended check reports a failure once, not every hour.
-                    CheckResult::StillBroken if quiet && (running.asked || !was_broken) => {
-                        Some("Check.StillBroken")
+                if matches!(running.work, Work::Check { silent: true, .. }) {
+                    None
+                } else {
+                    let quiet = running.asked || self.snapshot.auto_check;
+                    let key = match result {
+                        CheckResult::Adapted => Some("Check.Adapted"),
+                        CheckResult::Repaired if quiet => Some("Check.Repaired"),
+                        // An unattended check reports a failure once, not every hour.
+                        CheckResult::StillBroken if quiet && (running.asked || !was_reported) => {
+                            Some("Check.StillBroken")
+                        }
+                        CheckResult::Broken if quiet && (running.asked || !was_reported) => {
+                            Some("Check.Broken")
+                        }
+                        CheckResult::Busy => None,
+                        CheckResult::AllWork if running.asked => Some("Tray.Notice.AllWork"),
+                        CheckResult::NotEnabled if running.asked => Some("Tray.Notice.Off"),
+                        _ => None,
+                    };
+                    if key.is_some()
+                        && matches!(result, CheckResult::Broken | CheckResult::StillBroken)
+                    {
+                        self.notified = true;
                     }
-                    CheckResult::Broken if quiet && (running.asked || !was_broken) => {
-                        Some("Check.Broken")
-                    }
-                    CheckResult::Busy => None,
-                    CheckResult::AllWork if running.asked => Some("Tray.Notice.AllWork"),
-                    CheckResult::NotEnabled if running.asked => Some("Tray.Notice.Off"),
-                    _ => None,
+                    key
                 }
             }
             Done::Action(outcome) => Some(match (running.work, outcome) {
@@ -333,6 +404,7 @@ impl<H: Host> Tray<H> {
                 Work::Check {
                     repair: false,
                     vpn: false,
+                    silent: false,
                 },
                 true,
             ),

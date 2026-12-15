@@ -429,6 +429,85 @@ impl App {
         ui.painter().galley(place, state_galley, words);
     }
 
+    pub(super) fn secret_popup(&mut self, ctx: &egui::Context) {
+        if !self.found {
+            return;
+        }
+        let image = if let Some(texture) = &self.cat {
+            Some(texture.clone())
+        } else if let Some((width, height, pixels)) = crate::secret::picture() {
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [width as usize, height as usize],
+                &pixels,
+            );
+            let texture = ctx.load_texture(
+                "secret",
+                image,
+                egui::TextureOptions {
+                    magnification: egui::TextureFilter::Linear,
+                    minification: egui::TextureFilter::Linear,
+                    wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                    mipmap_mode: Some(egui::TextureFilter::Linear),
+                },
+            );
+            self.cat = Some(texture.clone());
+            Some(texture)
+        } else {
+            None
+        };
+        self.backdrop.paint(ctx);
+        let p = if ctx.style().visuals.dark_mode {
+            super::theme::DARK
+        } else {
+            super::theme::LIGHT
+        };
+        let frame = egui::Frame::new()
+            .fill(p.surface)
+            .stroke(egui::Stroke::new(1.0_f32, p.border))
+            .corner_radius(12)
+            .inner_margin(16)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: egui::Color32::from_black_alpha(70),
+            });
+        let text = self.t("Gui.Found");
+        let close_label = self.t("Gui.Found.Close");
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::new("secret"))
+            .backdrop_color(if p.dark {
+                egui::Color32::from_black_alpha(90)
+            } else {
+                egui::Color32::from_black_alpha(50)
+            })
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_max_width((ctx.content_rect().width() - 48.0).min(420.0));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if let Some(texture) = &image {
+                        let natural = texture.size_vec2();
+                        let height = 160.0;
+                        let width = height * natural.x / natural.y.max(1.0);
+                        ui.add(egui::Image::new((texture.id(), egui::vec2(width, height))));
+                    }
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        let font = strong(ui.ctx(), 17.0);
+                        ui.add(egui::Label::new(RichText::new(&text).font(font)).wrap());
+                        ui.add_space(10.0);
+                        if widgets::secondary(ui, &close_label).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if close || response.should_close() {
+            self.found = false;
+        }
+    }
+
     fn start_with_windows(&mut self, ui: &mut egui::Ui) {
         let Some(autostart) = self.autostart else {
             return;

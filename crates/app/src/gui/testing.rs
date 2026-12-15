@@ -23,6 +23,7 @@ pub struct MemoryStore {
     pub autostart: Cell<Option<Autostart>>,
     pub stamp: RefCell<String>,
     pub vpn: RefCell<Option<String>>,
+    pub cached: RefCell<Option<aidns_core::flow::status::Status>>,
 }
 
 impl MemoryStore {
@@ -39,6 +40,7 @@ impl MemoryStore {
             autostart: Cell::new(None),
             stamp: RefCell::new(String::new()),
             vpn: RefCell::new(None),
+            cached: RefCell::new(None),
         })
     }
 }
@@ -84,6 +86,14 @@ impl Store for MemoryStore {
 
     fn vpn(&self) -> Option<String> {
         self.vpn.borrow().clone()
+    }
+
+    fn cached_status(&self) -> Option<aidns_core::flow::status::Status> {
+        self.cached.borrow().clone()
+    }
+
+    fn remember_status(&self, status: &aidns_core::flow::status::Status) {
+        *self.cached.borrow_mut() = Some(status.clone());
     }
 }
 

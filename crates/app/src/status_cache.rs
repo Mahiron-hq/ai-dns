@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use aidns_core::flow::status::Status;
+use aidns_core::platform::Platform;
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "last-status.json";
@@ -12,6 +13,23 @@ struct Saved {
     taken: u64,
     stamp: String,
     status: Status,
+}
+
+/// Differs after AI-DNS was applied or restored.
+pub fn stamp(platform: &dyn Platform) -> String {
+    aidns_core::flow::load_ledger(platform)
+        .map(|l| {
+            let applied = l.applied.map(|a| a.time).unwrap_or_default();
+            format!("{applied}|{}", l.records.len())
+        })
+        .unwrap_or_default()
+}
+
+/// Saves a status under the current user data folder.
+pub fn remember(platform: &dyn Platform, status: &Status) {
+    if let Some(dir) = crate::config::user_dir() {
+        save(&dir, aidns_system::unix_now(), &stamp(platform), status);
+    }
 }
 
 pub fn save(dir: &Path, now: u64, stamp: &str, status: &Status) {

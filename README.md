@@ -110,15 +110,23 @@ AI-сервисами, открытую страницу достаточно о
 исключённые адреса, закреплённый провайдер, папка логов и перенос настроек из 3.x.
 
 **Автопроверка** выключена, пока вы её не включите, и идёт, только пока AI-DNS включён. В Windows
-проверки делает значок возле часов: после запуска, при смене сети и каждые несколько часов. Окна
-не всплывают, о поломке сообщает уведомление. В Linux работает таймер systemd.
+проверки делает значок возле часов: после запуска, каждые несколько часов и один раз после
+выключения VPN. Окна не всплывают, о поломке сообщает уведомление. В Linux работает таймер systemd.
+
+**Фоновая проверка** идёт, пока AI-DNS включён: каждые 15 минут статус сервисов тихо обновляется
+в фоне (в трее или свёрнутом окне) и подхватывается окном и списком сервисов, без уведомлений.
+Пока AI-DNS выключен, делается одна проверка за всё время. Уведомления и автопереподбор при сбое
+по-прежнему зависят от настроек «Автопроверки»; кнопка «Проверить» запускает проверку сразу.
 
 **Режимы сервисов.** Сервер выбирается, только если он открывает каждый сервис из группы
 **«нужен обязательно»** (сам или через отдельный маршрут). Сервисы **«по возможности»**
 учитываются при выборе. По умолчанию обязательны ChatGPT и Claude; GitHub Copilot и Cursor
 стоят «по возможности»; Microsoft Copilot и Grok не проверяются, пока вы их не включите.
 
-**Командная строка** (`ai-dns-cli.exe` в Windows, `ai-dns` в Linux):
+**Командная строка** (`ai-dns` в установленной версии для Windows и в Linux; в переносном архиве
+для Windows — `ai-dns-cli.exe`). Установщик кладёт команду `ai-dns.exe` в подпапку `bin` и
+добавляет её в системный `PATH`, поэтому после установки `ai-dns` работает в любой консоли; при
+удалении запись убирается:
 
 | Команда | Что делает |
 |---|---|
@@ -199,7 +207,7 @@ Gemini помечается как «скорее всего работает»,
 их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
 
 **Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
-Windows или пакетный менеджер. Удаление само выполняет выключение (если оно не удалось, удаление останавливается), убирает значок, автозапуск и таймер проверки и спрашивает, удалять ли настройки и журналы. Ярлык «Удалить AI-DNS» лежит и в папке установки.
+Windows или пакетный менеджер. Удаление само выполняет выключение (если оно не удалось, удаление останавливается), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, удалять ли настройки и журналы. Ярлык «Удалить AI-DNS» лежит и в папке установки.
 
 ### Сборка из исходников
 
@@ -301,15 +309,24 @@ bottom is folded: apply mode, what to change in the system, `hosts` entries, you
 servers, excluded addresses, a pinned provider, the log folder and import of 3.x settings.
 
 **Automatic checks** are off until you switch them on, and run only while AI-DNS is on. On Windows
-the icon runs them: after it starts, when the network changes and every few hours. No window pops
-up; a notification reports a failure. On Linux a systemd timer runs them.
+the icon runs them: after it starts, every few hours and once after a VPN is turned off. No window
+pops up; a notification reports a failure. On Linux a systemd timer runs them.
+
+**Background check** runs while AI-DNS is on: every 15 minutes the service status refreshes
+silently (in the tray or a minimized window) and the window and service list pick it up without
+notifications. While AI-DNS is off, one check is made for the whole off period. Notifications and
+repair on failure still follow the automatic check settings; the "Check" button runs a check at
+once.
 
 **Service modes.** A server is chosen only if it opens every **required** service (by itself or
 through a separate route). **Preferred** services count when ranking. By default ChatGPT and
 Claude are required; GitHub Copilot and Cursor are preferred; Microsoft Copilot and Grok are not
 checked until you turn them on.
 
-**Command line** (`ai-dns-cli.exe` on Windows, `ai-dns` on Linux):
+**Command line** (`ai-dns` in the installed Windows version and on Linux; `ai-dns-cli.exe` in the
+portable Windows archive). The installer puts `ai-dns.exe` in its `bin` folder and adds that
+folder to the system `PATH`, so after installation `ai-dns` works in any console, and it removes
+that entry on uninstall:
 
 | Command | What it does |
 |---|---|
@@ -390,7 +407,7 @@ the browser completely, including its background processes, and then press "Find
 
 **How do I remove it completely?** Press "Turn off", then uninstall the program in Windows "Apps"
 or with your package manager. Uninstalling turns AI-DNS off by itself (and stops if that fails), removes the icon,
-autostart and the check timer, and asks whether to delete settings and logs. An "Uninstall AI-DNS"
+autostart, the check timer and the `PATH` entry, and asks whether to delete settings and logs. An "Uninstall AI-DNS"
 shortcut is also in the install folder.
 
 ### Build from source

@@ -50,6 +50,11 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - The installer always shows the folder page, offers a Start menu shortcut (on by default, no
   folder), puts an "Uninstall AI-DNS" shortcut in the install folder and asks whether to delete
   settings and logs. Uninstalling stops if turning AI-DNS off fails.
+- The Windows installer also installs `bin\ai-dns.exe` and adds that folder to the system `PATH`,
+  so `ai-dns` works in any console; uninstalling removes the entry.
+- While AI-DNS is on, the service status refreshes silently in the background every 15 minutes
+  (in the tray or a minimized window), and once while it is off. The window and its service list
+  pick up the fresh status; notifications and repair stay governed by automatic check settings.
 - Notifications appear under the AI-DNS name and icon, and outdated ones are removed.
 - The three Claude Code checks are shown as one row, and the service choices have clearer names.
 - Release files are built in CI with a GitHub build attestation and `SHA256SUMS.txt`.
@@ -73,6 +78,9 @@ Linux version in 4.0 is written from scratch, building on the experience of that
   which cannot be checked from outside.
 - DNS-over-HTTPS servers that speak only HTTP/2 are understood.
 - Servers that do not answer are no longer asked about every site, which shortens the search.
+- Five clicks on the version open a modal greeting with the cat picture on the left and a blurred
+  window behind. The picture has a transparent background and is stored as an encrypted lossless
+  WebP.
 - New exit codes: 4 another run is in progress, 5 interrupted, 6 cancelled.
 
 ### Fixed

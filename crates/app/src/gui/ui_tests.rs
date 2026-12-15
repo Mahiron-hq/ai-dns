@@ -176,6 +176,8 @@ fn five_taps_on_the_version_show_a_message() {
     h.get_by_label(crate::config::VERSION).click();
     settle(&mut h);
     assert!(has(&h, &en("Gui.Found")));
+    click(&mut h, "Gui.Found.Close");
+    assert!(!has(&h, &en("Gui.Found")));
 }
 
 #[test]
@@ -581,6 +583,20 @@ fn a_change_made_from_the_icon_is_noticed() {
     settle(&mut h);
     assert_eq!(jobs.borrow().len(), before + 1);
     assert_eq!(jobs.borrow().last().unwrap().action, Action::Status);
+}
+
+#[test]
+fn a_background_status_is_shown_without_a_new_check() {
+    let (mut h, jobs, store) = app(false);
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(status(false))));
+    assert!(has(&h, &en("Gui.Card.Off")));
+    let before = jobs.borrow().len();
+    h.state_mut().look_every = std::time::Duration::ZERO;
+    *store.cached.borrow_mut() = Some(status(true));
+    settle(&mut h);
+    assert_eq!(jobs.borrow().len(), before, "no extra check");
+    assert!(has(&h, &en("Gui.Card.On")));
 }
 
 #[test]
