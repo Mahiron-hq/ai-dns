@@ -22,6 +22,7 @@ pub struct MemoryStore {
     pub fail: Cell<bool>,
     pub autostart: Cell<Option<Autostart>>,
     pub stamp: RefCell<String>,
+    pub vpn: RefCell<Option<String>>,
 }
 
 impl MemoryStore {
@@ -37,6 +38,7 @@ impl MemoryStore {
             fail: Cell::new(false),
             autostart: Cell::new(None),
             stamp: RefCell::new(String::new()),
+            vpn: RefCell::new(None),
         })
     }
 }
@@ -78,6 +80,10 @@ impl Store for MemoryStore {
 
     fn stamp(&self) -> String {
         self.stamp.borrow().clone()
+    }
+
+    fn vpn(&self) -> Option<String> {
+        self.vpn.borrow().clone()
     }
 }
 

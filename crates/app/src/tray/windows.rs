@@ -55,11 +55,8 @@ impl Host for SystemHost {
             quit_turns_off: state.settings.quit_turns_off,
             interval_hours: state.settings.auto_check.interval_hours,
             lang: crate::lang::resolve(None, state.settings.language),
+            vpn: crate::netwatch::tunnel(platform.as_ref()).is_some(),
         }
-    }
-
-    fn network(&self) -> u64 {
-        crate::netwatch::signature(aidns_system::current().as_ref())
     }
 
     fn start(&self, work: Work, stop: Arc<AtomicBool>) -> Receiver<Done> {
@@ -79,8 +76,8 @@ impl Host for SystemHost {
                 schedule: &crate::schedule::apply,
             };
             let done = match work {
-                Work::Check { repair } => {
-                    Done::Check(crate::schedule::run_check(&context, &stop, repair))
+                Work::Check { repair, vpn } => {
+                    Done::Check(crate::schedule::run_check(&context, &stop, repair, vpn))
                 }
                 Work::Enable | Work::Disable => Done::Action(change(&context, work, stop)),
             };
@@ -191,9 +188,6 @@ struct Shell {
 impl Host for Box<dyn Host> {
     fn snapshot(&self) -> Snapshot {
         (**self).snapshot()
-    }
-    fn network(&self) -> u64 {
-        (**self).network()
     }
     fn start(&self, work: Work, stop: Arc<AtomicBool>) -> Receiver<Done> {
         (**self).start(work, stop)
@@ -509,8 +503,8 @@ mod tests {
         assert!(lock_name().starts_with("AI-DNS-Tray-"));
         let platform = aidns_system::current();
         assert_eq!(
-            crate::netwatch::signature(platform.as_ref()),
-            crate::netwatch::signature(platform.as_ref())
+            crate::netwatch::tunnel(platform.as_ref()),
+            crate::netwatch::tunnel(platform.as_ref())
         );
         for look in [Look::Off, Look::On] {
             let icon = make_icon(look);
@@ -527,7 +521,13 @@ mod tests {
         let host = SystemHost;
         let snapshot = host.snapshot();
         let done = host
-            .start(Work::Check { repair: false }, Arc::default())
+            .start(
+                Work::Check {
+                    repair: false,
+                    vpn: false,
+                },
+                Arc::default(),
+            )
             .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         let Done::Check(result) = done else {
@@ -575,7 +575,6 @@ mod tests {
     fn the_real_computer_can_be_read() {
         let host = SystemHost;
         assert!(host.snapshot().interval_hours > 0);
-        assert_eq!(host.network(), host.network());
     }
 
     struct Idle;
@@ -590,10 +589,8 @@ mod tests {
                 quit_turns_off: false,
                 interval_hours: 1,
                 lang: aidns_core::text::Lang::En,
+                vpn: false,
             }
-        }
-        fn network(&self) -> u64 {
-            0
         }
         fn start(&self, _: Work, _: Arc<AtomicBool>) -> Receiver<Done> {
             channel().1

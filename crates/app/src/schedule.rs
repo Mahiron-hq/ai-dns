@@ -143,8 +143,14 @@ impl Interaction for Background<'_> {
     }
 }
 
-/// Runs the check: status, and Enable again when required services fail and repair is on.
-pub fn run_check(context: &Context, stop: &AtomicBool, repair_allowed: bool) -> CheckResult {
+/// Runs the check: status, and Enable again when required services fail and repair is on or a
+/// VPN has just been turned off.
+pub fn run_check(
+    context: &Context,
+    stop: &AtomicBool,
+    repair_allowed: bool,
+    vpn: bool,
+) -> CheckResult {
     let mut state = runner::settings(context.platform);
     let mut quiet = ConsoleReporter {
         lang: context.lang,
@@ -174,12 +180,11 @@ pub fn run_check(context: &Context, stop: &AtomicBool, repair_allowed: bool) -> 
     if status.applied.is_none() {
         return CheckResult::NotEnabled;
     }
-    let adapt = status.environment_changed;
-    if status.required_failing == 0 && !adapt {
+    if status.required_failing == 0 {
         return CheckResult::AllWork;
     }
-    let may_repair = state.settings.auto_check.repair && repair_allowed;
-    if (!adapt && !may_repair) || stop.load(Ordering::Relaxed) {
+    let may_repair = vpn || (state.settings.auto_check.repair && repair_allowed);
+    if !may_repair || stop.load(Ordering::Relaxed) {
         return CheckResult::Broken;
     }
     let options = Options {
@@ -195,7 +200,7 @@ pub fn run_check(context: &Context, stop: &AtomicBool, repair_allowed: bool) -> 
         &mut state,
     );
     match result.outcome {
-        Outcome::Success if adapt => CheckResult::Adapted,
+        Outcome::Success if vpn => CheckResult::Adapted,
         Outcome::Success => CheckResult::Repaired,
         _ => CheckResult::StillBroken,
     }
@@ -218,6 +223,7 @@ pub fn check(platform: &dyn Platform, lang: Lang) -> i32 {
         &context,
         &AtomicBool::new(false),
         crate::elevate::is_elevated(),
+        false,
     );
     report_check(result, lang);
     match result {
@@ -306,7 +312,7 @@ mod tests {
         let _turn = crate::runner::TEST_TURN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let check = || run_check(&context, &AtomicBool::new(false), false);
+        let check = || run_check(&context, &AtomicBool::new(false), false, false);
         assert_eq!(check(), CheckResult::NotEnabled);
         let mut ledger = aidns_core::ledger::Ledger::new("TEST-PC", "now");
         ledger.applied = Some(aidns_core::ledger::Applied {
@@ -314,8 +320,6 @@ mod tests {
             mode: "split".into(),
             servers: Vec::new(),
             provider: "x".into(),
-            intercepted: false,
-            tunnel: false,
         });
         ledger.records.push(aidns_core::ledger::Record {
             change: aidns_core::ledger::Change::HostsMarked,
@@ -327,34 +331,10 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_network_is_adapted_even_without_auto_check() {
+    fn a_check_after_a_vpn_runs_update_once_without_auto_check() {
         use aidns_core::platform::fake::{FakePlatform, State};
-        use aidns_core::platform::{Adapter, Route};
 
-        let adapter = |id: &str, name: &str, virtual_adapter: bool| Adapter {
-            id: id.into(),
-            name: name.into(),
-            description: String::new(),
-            up: true,
-            gateway_v4: true,
-            gateway_v6: false,
-            virtual_adapter,
-            dns: vec!["192.168.0.1".parse().unwrap()],
-            static_v4: vec![],
-            static_v6: vec![],
-            ipv6_enabled: Some(true),
-        };
-        let platform = FakePlatform::windows(State {
-            adapters: vec![
-                adapter("{WIFI}", "Wi-Fi", false),
-                adapter("{TUN}", "Happ", true),
-            ],
-            routes: vec![Route {
-                adapter_id: "{TUN}".into(),
-                ..Default::default()
-            }],
-            ..State::default()
-        });
+        let platform = FakePlatform::windows(State::default());
         let context = Context {
             platform: &platform,
             network: &Silent,
@@ -370,8 +350,6 @@ mod tests {
             mode: "split".into(),
             servers: Vec::new(),
             provider: "x".into(),
-            intercepted: false,
-            tunnel: false,
         });
         ledger.records.push(aidns_core::ledger::Record {
             change: aidns_core::ledger::Change::HostsMarked,
@@ -382,9 +360,13 @@ mod tests {
         let mut state = crate::runner::settings(&platform);
         state.settings.log_directory = output.path().to_string_lossy().into_owned();
         aidns_core::flow::save_settings(&platform, &mut state, true).unwrap();
-        // Repair is off, yet the stale plan sends it through Update; Silent cannot find one.
+        // Repair is off: an ordinary check only reports, a VPN one also sends it through Update.
         assert_eq!(
-            run_check(&context, &AtomicBool::new(false), false),
+            run_check(&context, &AtomicBool::new(false), false, false),
+            CheckResult::Broken
+        );
+        assert_eq!(
+            run_check(&context, &AtomicBool::new(false), false, true),
             CheckResult::StillBroken
         );
     }

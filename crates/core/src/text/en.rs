@@ -65,10 +65,6 @@ pub const TABLE: &[(&str, &str)] = &[
         "\"{0}\" uses a DNS server on this computer; it is kept.",
     ),
     (
-        "Env.Changed",
-        "The network changed after AI-DNS was turned on (VPN or intercepted DNS); the servers need to be picked again.",
-    ),
-    (
         "Env.Intercepted",
         "DNS queries on port 53 are intercepted on the way; resolvers are checked and used over DNS-over-HTTPS.",
     ),
@@ -468,7 +464,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Check.Adapted",
-        "The network changed (VPN or intercepted DNS); AI-DNS picked its servers again.",
+        "The VPN is off: AI-DNS picked and applied its servers again.",
     ),
     (
         "Check.Repaired",

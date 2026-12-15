@@ -38,8 +38,6 @@ pub(super) fn status(applied: bool) -> Status {
             mode: "split".into(),
             servers: vec!["1.1.1.1".parse().unwrap()],
             provider: "Example DNS".into(),
-            intercepted: false,
-            tunnel: false,
         }),
         owned_changes: 0,
         ledger_problem: None,
@@ -55,7 +53,6 @@ pub(super) fn status(applied: bool) -> Status {
         required_failing: 0,
         legacy: false,
         in_place: true,
-        environment_changed: false,
     }
 }
 
@@ -142,21 +139,6 @@ fn stopping_is_shown_and_costs_no_second_check_when_nothing_changed() {
     send(&mut h, &jobs, done(Outcome::Cancelled, None));
     assert_eq!(jobs.borrow().len(), 1, "no check after a stop");
     assert!(has(&h, &en("Gui.Outcome.Cancelled")));
-}
-
-#[test]
-fn a_changed_network_after_a_status_starts_an_update_once() {
-    let (mut h, jobs, _) = app(false);
-    click(&mut h, "Gui.Button.Check");
-    assert_eq!(jobs.borrow()[0].action, Action::Status);
-    let mut changed = status(true);
-    changed.environment_changed = true;
-    send(&mut h, &jobs, done(Outcome::Success, Some(changed)));
-    assert_eq!(jobs.borrow().len(), 2);
-    assert_eq!(jobs.borrow()[1].action, Action::Update);
-    send(&mut h, &jobs, done(Outcome::Failure, None));
-    // The follow-up status still sees the old ledger; it does not loop.
-    assert_eq!(jobs.borrow().last().unwrap().action, Action::Status);
 }
 
 #[test]
@@ -599,4 +581,26 @@ fn a_change_made_from_the_icon_is_noticed() {
     settle(&mut h);
     assert_eq!(jobs.borrow().len(), before + 1);
     assert_eq!(jobs.borrow().last().unwrap().action, Action::Status);
+}
+
+#[test]
+fn a_vpn_is_shown_as_a_warning_without_starting_checks() {
+    let (mut h, jobs, store) = app(false);
+    h.state_mut().look_every = std::time::Duration::ZERO;
+    *store.vpn.borrow_mut() = Some("Happ".into());
+    settle(&mut h);
+    assert!(jobs.borrow().is_empty(), "nothing to check while off");
+    let line = aidns_core::text::format(Lang::En, "Env.Tunnel", &["Happ".to_string()]);
+    assert!(has(&h, &line));
+    click(&mut h, "Gui.Button.Check");
+    send(&mut h, &jobs, done(Outcome::Success, Some(status(true))));
+    let before = jobs.borrow().len();
+    *store.vpn.borrow_mut() = None;
+    settle(&mut h);
+    assert_eq!(jobs.borrow().len(), before);
+    assert!(!has(&h, &line));
+    *store.vpn.borrow_mut() = Some("Happ".into());
+    settle(&mut h);
+    assert_eq!(jobs.borrow().len(), before);
+    assert!(has(&h, &line));
 }

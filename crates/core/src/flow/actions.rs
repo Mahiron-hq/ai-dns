@@ -681,53 +681,6 @@ mod tests {
     }
 
     #[test]
-    fn update_replaces_a_plan_made_for_another_network() {
-        let (platform, net) = working_world();
-        platform.state.borrow_mut().routes = vec![crate::platform::Route {
-            adapter_id: "{TUN}".into(),
-            ..Default::default()
-        }];
-        let mut state = load_settings(&platform);
-        let (outcome, _) = with(&platform, &net, &mut Unattended::default(), |d| {
-            enable(d, &mut state, opts())
-        });
-        assert_eq!(outcome, Outcome::Success);
-        let ledger = crate::flow::load_ledger(&platform).unwrap();
-        let applied = ledger.applied.as_ref().unwrap();
-        assert!(applied.tunnel && !applied.intercepted);
-
-        platform.state.borrow_mut().routes.clear();
-        let (outcome, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
-            let deps = d;
-            let st = crate::flow::status::status(deps, &state.settings, Ok(&ledger));
-            assert!(st.environment_changed);
-            enable(
-                deps,
-                &mut state,
-                Options {
-                    keep_on_failure: true,
-                    ..opts()
-                },
-            )
-        });
-        assert_eq!(outcome, Outcome::Success, "{:?}", reporter.events);
-        let ledger = crate::flow::load_ledger(&platform).unwrap();
-        let applied = ledger.applied.as_ref().unwrap();
-        assert!(!applied.tunnel && !applied.intercepted);
-        let (outcome, _) =
-            with(
-                &platform,
-                &net,
-                &mut Unattended::default(),
-                |d| match crate::flow::status::status(d, &state.settings, Ok(&ledger)) {
-                    st if st.environment_changed => Outcome::Failure,
-                    _ => Outcome::Success,
-                },
-            );
-        assert_eq!(outcome, Outcome::Success);
-    }
-
-    #[test]
     fn connections_to_the_old_addresses_are_closed_after_a_change() {
         let (platform, net) = working_world();
         browser(&platform);

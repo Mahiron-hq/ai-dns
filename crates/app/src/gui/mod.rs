@@ -116,7 +116,7 @@ pub struct App {
     window: geometry::Tracker,
     taps: u8,
     stopping: bool,
-    adapt_for: Option<String>,
+    vpn: Option<String>,
 }
 
 impl App {
@@ -135,6 +135,7 @@ impl App {
         store: std::rc::Rc<dyn Store>,
         starter: Starter,
     ) -> App {
+        let vpn = store.vpn();
         App {
             lang,
             screen: if first_run {
@@ -166,7 +167,7 @@ impl App {
             window: geometry::Tracker::new(None, MIN_SIZE, None),
             taps: 0,
             stopping: false,
-            adapt_for: None,
+            vpn,
             store,
         }
     }
@@ -175,11 +176,7 @@ impl App {
     pub fn open(&mut self, ctx: &egui::Context) {
         if let Some(status) = self.store.cached_status() {
             self.seen = self.store.stamp();
-            let adapt = status.environment_changed && status.applied.is_some();
             self.status = Some(status);
-            if adapt {
-                self.start(ctx, Action::Update, Options::default());
-            }
         } else {
             self.start(ctx, Action::Status, Options::default());
         }
@@ -258,20 +255,11 @@ impl App {
                 self.last_action = Some(action);
                 self.last_log = log;
             }
-            let mut adapt = false;
             if let Some(s) = status {
-                adapt = action == Action::Status && s.environment_changed && s.applied.is_some();
                 self.store.remember_status(&s);
                 self.status = Some(*s);
             } else if action != Action::Status && !(outcome == Outcome::Cancelled && untouched) {
                 self.check_after(ctx, (action, outcome));
-            }
-            if adapt
-                && outcome != Outcome::Cancelled
-                && self.adapt_for.as_deref() != Some(self.seen.as_str())
-            {
-                self.adapt_for = Some(self.seen.clone());
-                self.start(ctx, Action::Update, Options::default());
             }
         }
         if self.job.is_some() {
@@ -286,6 +274,7 @@ impl App {
             return;
         }
         self.looked = std::time::Instant::now();
+        self.vpn = self.store.vpn();
         let now = self.store.stamp();
         if self.job.is_none() && self.screen == Screen::Main && now != self.seen {
             self.seen = now;

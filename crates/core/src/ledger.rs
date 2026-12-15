@@ -139,12 +139,6 @@ pub struct Applied {
     pub mode: String,
     pub servers: Vec<IpAddr>,
     pub provider: String,
-    /// Port 53 was intercepted when this plan was applied.
-    #[serde(default)]
-    pub intercepted: bool,
-    /// A tunnel carried the traffic when this plan was applied.
-    #[serde(default)]
-    pub tunnel: bool,
 }
 
 impl Ledger {

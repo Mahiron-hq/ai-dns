@@ -608,8 +608,6 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
             mode: if full { "full".into() } else { "split".into() },
             servers: servers.clone(),
             provider: found.plan.primary.provider.name.clone(),
-            intercepted: found.intercepted,
-            tunnel: found.environment.tunnel_default_route.is_some(),
         });
         if let Err(e) = save_ledger(run.deps.platform, run.ledger) {
             run.deps.fail("Apply.LedgerFailed", &[e.to_string()]);

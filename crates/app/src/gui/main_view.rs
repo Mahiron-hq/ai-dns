@@ -196,6 +196,12 @@ impl App {
         });
 
         self.notices(ui);
+        if let Some(name) = &self.vpn {
+            let line = text::format(self.lang, "Env.Tunnel", std::slice::from_ref(name));
+            widgets::callout(ui, Tone::Warn, |ui| {
+                ui.add(egui::Label::new(line).wrap());
+            });
+        }
         if !busy {
             self.services_card(ui);
             ui.add_space(4.0);
@@ -314,6 +320,7 @@ impl App {
             .filter(|e| {
                 matches!(e.level, Level::Fail | Level::Warn)
                     && e.key != "Status.Legacy"
+                    && e.key != "Env.Tunnel"
                     && !e.key.starts_with("Verify.")
                     && !e.key.starts_with("Status.")
             })

@@ -6,7 +6,6 @@ use super::*;
 
 struct World {
     snapshot: Snapshot,
-    network: u64,
     started: Vec<(Work, Arc<AtomicBool>, Option<Sender<Done>>)>,
     refuse_save: bool,
 }
@@ -25,8 +24,8 @@ impl Fake {
                 quit_turns_off: false,
                 interval_hours: 1,
                 lang: Lang::En,
+                vpn: false,
             },
-            network: 1,
             started: Vec::new(),
             refuse_save: false,
         })))
@@ -51,9 +50,6 @@ impl Fake {
 impl Host for Fake {
     fn snapshot(&self) -> Snapshot {
         self.0.borrow().snapshot.clone()
-    }
-    fn network(&self) -> u64 {
-        self.0.borrow().network
     }
     fn start(&self, work: Work, stop: Arc<AtomicBool>) -> Receiver<Done> {
         let (sender, receiver) = channel();
@@ -85,9 +81,9 @@ fn labels(tray: &Tray<Fake>) -> Vec<(String, bool)> {
 }
 
 /// Ticks every second of a span and returns the seconds when a check started.
-fn ticks(planner: &mut Planner, snapshot: &Snapshot, network: u64, from: u64, to: u64) -> Vec<u64> {
+fn ticks(planner: &mut Planner, snapshot: &Snapshot, from: u64, to: u64) -> Vec<u64> {
     (from..to)
-        .filter(|now| planner.tick(*now, snapshot, network))
+        .filter(|now| planner.tick(*now, snapshot).is_some())
         .collect()
 }
 
@@ -95,12 +91,16 @@ fn ticks(planner: &mut Planner, snapshot: &Snapshot, network: u64, from: u64, to
 fn checks_run_only_while_on_and_switched_on() {
     let mut s = Fake::new().snapshot();
     let mut planner = Planner::default();
-    assert!(ticks(&mut planner, &s, 1, 0, 8000).is_empty(), "off");
+    assert!(ticks(&mut planner, &s, 0, 8000).is_empty(), "off");
     s.auto_check = true;
-    assert!(ticks(&mut planner, &s, 1, 8000, 16000).is_empty(), "off");
+    assert!(ticks(&mut planner, &s, 8000, 16000).is_empty(), "off");
+    s.vpn = true;
+    assert!(ticks(&mut planner, &s, 16000, 17000).is_empty(), "off");
+    s.vpn = false;
+    assert!(ticks(&mut planner, &s, 17000, 18000).is_empty(), "off");
     s.on = true;
     s.auto_check = false;
-    assert!(ticks(&mut planner, &s, 1, 16000, 24000).is_empty());
+    assert!(ticks(&mut planner, &s, 18000, 26000).is_empty());
 }
 
 #[test]
@@ -110,52 +110,94 @@ fn a_check_follows_the_start_and_then_the_period() {
     s.auto_check = true;
     s.stamp = "a".into();
     let mut planner = Planner::default();
-    assert_eq!(ticks(&mut planner, &s, 1, 0, 7500), [120, 3720, 7320]);
+    assert_eq!(ticks(&mut planner, &s, 0, 7500), [120, 3720, 7320]);
     // A shorter or longer period applies without waiting for the old one to pass.
     s.interval_hours = 6;
-    assert_eq!(ticks(&mut planner, &s, 1, 7500, 11000), [10920]);
+    assert_eq!(ticks(&mut planner, &s, 7500, 11000), [10920]);
     s.interval_hours = 1;
-    assert_eq!(ticks(&mut planner, &s, 1, 11000, 14700), [14600]);
+    assert_eq!(ticks(&mut planner, &s, 11000, 14700), [14600]);
 }
 
 #[test]
-fn applying_again_postpones_and_a_new_network_hurries() {
+fn applying_again_postpones_and_a_vpn_off_hurries() {
     let mut s = Fake::new().snapshot();
     s.on = true;
     s.auto_check = true;
     s.stamp = "a".into();
     let mut planner = Planner::default();
-    ticks(&mut planner, &s, 1, 0, 500);
+    ticks(&mut planner, &s, 0, 500);
     s.stamp = "b".into();
-    assert!(ticks(&mut planner, &s, 1, 500, 4100).is_empty());
-    assert_eq!(ticks(&mut planner, &s, 1, 4100, 4101), [4100]);
+    assert!(ticks(&mut planner, &s, 500, 4100).is_empty());
+    assert_eq!(ticks(&mut planner, &s, 4100, 4101), [4100]);
+    // Nothing runs while a VPN is on, even with the periodic check on.
+    s.vpn = true;
+    assert!(ticks(&mut planner, &s, 4101, 4200).is_empty());
     // Right after a check the next one waits out the quiet time, and is not lost.
-    assert_eq!(ticks(&mut planner, &s, 2, 4110, 4500), [4400]);
-    assert_eq!(ticks(&mut planner, &s, 3, 6000, 6100), [6015]);
+    s.vpn = false;
+    assert_eq!(ticks(&mut planner, &s, 4200, 4500), [4400]);
+    assert_eq!(ticks(&mut planner, &s, 4500, 7800), [7700]);
     // Turned on later: Enable has just checked, so nothing runs at once.
     s.on = false;
-    ticks(&mut planner, &s, 3, 6100, 6200);
+    ticks(&mut planner, &s, 7800, 7900);
     s.on = true;
-    assert!(ticks(&mut planner, &s, 3, 6200, 9700).is_empty());
+    assert!(ticks(&mut planner, &s, 7900, 11500).is_empty());
+    assert_eq!(ticks(&mut planner, &s, 11500, 11501), [11500]);
 }
 
 #[test]
-fn a_new_network_is_checked_even_without_auto_check() {
+fn a_vpn_off_check_runs_even_without_auto_check() {
     let mut s = Fake::new().snapshot();
     s.on = true;
     s.auto_check = false;
     s.stamp = "a".into();
     let mut planner = Planner::default();
-    assert!(ticks(&mut planner, &s, 1, 0, 100).is_empty());
-    assert_eq!(ticks(&mut planner, &s, 2, 100, 130), [115]);
-    assert!(ticks(&mut planner, &s, 2, 130, 500).is_empty());
-    // Still off: nothing happens.
+    s.vpn = true;
+    assert!(ticks(&mut planner, &s, 0, 100).is_empty());
+    s.vpn = false;
+    let fired: Vec<(u64, Due)> = (100..300)
+        .filter_map(|now| planner.tick(now, &s).map(|due| (now, due)))
+        .collect();
+    assert_eq!(fired, [(110, Due::Vpn)]);
+    assert!(ticks(&mut planner, &s, 300, 500).is_empty());
+    // Still off: a VPN change does nothing.
     s.on = false;
-    assert!(ticks(&mut planner, &s, 3, 500, 800).is_empty());
+    s.vpn = true;
+    assert!(ticks(&mut planner, &s, 500, 600).is_empty());
+    s.vpn = false;
+    assert!(ticks(&mut planner, &s, 600, 900).is_empty());
 }
 
 #[test]
-fn adaptation_is_not_quiet_and_only_asked_failures_notify_without_auto_check() {
+fn a_vpn_off_starts_one_check_and_adaptation_is_reported() {
+    let fake = Fake::new();
+    fake.turn(true, "a");
+    fake.0.borrow_mut().snapshot.vpn = true;
+    let mut tray = Tray::new(fake.clone());
+    let mut now = 0;
+    for _ in 0..30 {
+        now += 1;
+        tray.tick(now);
+    }
+    assert!(fake.works().is_empty(), "nothing runs under a VPN");
+    fake.0.borrow_mut().snapshot.vpn = false;
+    while fake.works().is_empty() {
+        now += 1;
+        tray.tick(now);
+    }
+    assert_eq!(
+        fake.works(),
+        [Work::Check {
+            repair: true,
+            vpn: true
+        }]
+    );
+    fake.finish(Done::Check(CheckResult::Adapted));
+    assert_eq!(tray.tick(now + 1), Some(en("Check.Adapted")));
+    assert!(tray.tick(now + 2).is_none());
+}
+
+#[test]
+fn a_vpn_repair_is_not_quiet_and_only_asked_failures_notify_without_auto_check() {
     let fake = Fake::new();
     fake.turn(true, "a");
     let mut tray = Tray::new(fake.clone());
@@ -270,7 +312,13 @@ fn a_failure_is_reported_once_unless_the_user_asked() {
             now += 1;
             tray.tick(now);
         }
-        assert_eq!(fake.works().last(), Some(&Work::Check { repair: true }));
+        assert_eq!(
+            fake.works().last(),
+            Some(&Work::Check {
+                repair: true,
+                vpn: false
+            })
+        );
         assert_eq!(tray.title(), en("Tray.Title.Checking"));
         fake.finish(Done::Check(result));
         now += 1;
@@ -299,7 +347,13 @@ fn a_failure_is_reported_once_unless_the_user_asked() {
         (CheckResult::NotEnabled, "Tray.Notice.Off"),
     ] {
         tray.command(Command::Check);
-        assert_eq!(fake.works().last(), Some(&Work::Check { repair: false }));
+        assert_eq!(
+            fake.works().last(),
+            Some(&Work::Check {
+                repair: false,
+                vpn: false
+            })
+        );
         fake.finish(Done::Check(result));
         assert_eq!(tray.tick(1), Some(en(key)), "{result:?}");
     }

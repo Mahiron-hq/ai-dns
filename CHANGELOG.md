@@ -80,10 +80,12 @@ Linux version in 4.0 is written from scratch, building on the experience of that
 - Stopping Enable, Update or a check now ends in-flight network calls at once and shows that it is
   stopping; a stop rolls back what was already applied. The Stop button is disabled while turning
   off, which is not interrupted.
-- After a VPN connects or disconnects, or DNS interception changes, the window and the icon notice
-  the new network and pick the servers again, so services keep opening after the VPN is turned off.
-- Opening the window again reuses a status checked in the last two minutes for the same network
-  instead of checking everything again.
+- While a VPN carries the traffic, the window shows a yellow warning and nothing re-picks or
+  re-checks the servers. Toggling a VPN while AI-DNS is off starts no checks. After the VPN is
+  turned off, the icon checks once and, if required services fail, picks and applies the servers
+  again with a notification.
+- Opening the window again reuses a status checked in the last two minutes instead of checking
+  everything again.
 - The "Save an archive for support" row has a question mark explaining what the archive contains.
 - Minimizing to the icon is called "Hide to the tray" ("Скрыть в трей").
 

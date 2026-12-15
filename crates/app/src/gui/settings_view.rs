@@ -32,6 +32,10 @@ pub trait Store {
         None
     }
     fn remember_status(&self, _: &aidns_core::flow::status::Status) {}
+    /// The named VPN tunnel that carries the traffic now, if any.
+    fn vpn(&self) -> Option<String> {
+        None
+    }
 }
 
 const STATUS_MAX_AGE: u64 = 120;
@@ -94,16 +98,16 @@ impl Store for SystemStore {
 
     fn stamp(&self) -> String {
         let platform = aidns_system::current();
-        let ledger = aidns_core::flow::load_ledger(platform.as_ref())
+        aidns_core::flow::load_ledger(platform.as_ref())
             .map(|l| {
                 let applied = l.applied.map(|a| a.time).unwrap_or_default();
                 format!("{applied}|{}", l.records.len())
             })
-            .unwrap_or_default();
-        format!(
-            "{ledger}|{:x}",
-            crate::netwatch::signature(platform.as_ref())
-        )
+            .unwrap_or_default()
+    }
+
+    fn vpn(&self) -> Option<String> {
+        crate::netwatch::tunnel(aidns_system::current().as_ref())
     }
 }
 

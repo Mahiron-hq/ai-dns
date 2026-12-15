@@ -25,13 +25,15 @@ pub struct Snapshot {
     pub quit_turns_off: bool,
     pub interval_hours: u32,
     pub lang: Lang,
+    /// A VPN tunnel carries the traffic now.
+    pub vpn: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work {
     Enable,
     Disable,
-    Check { repair: bool },
+    Check { repair: bool, vpn: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,39 +44,43 @@ pub enum Done {
 
 pub trait Host {
     fn snapshot(&self) -> Snapshot;
-    /// Changes when the computer moves to another network.
-    fn network(&self) -> u64;
     fn start(&self, work: Work, stop: Arc<AtomicBool>) -> Receiver<Done>;
     fn set_auto_check(&self, on: bool) -> Result<(), String>;
 }
 
 const FIRST_DELAY: u64 = 120;
-const NETWORK_DELAY: u64 = 15;
+const VPN_DELAY: u64 = 10;
 const QUIET: u64 = 300;
 
-/// Decides when the next unattended check runs. A new network is checked even when the
-/// periodic check is off: a VPN or adapter change can leave the applied plan for other conditions.
+/// Decides when the next unattended check runs. Nothing runs while a VPN carries the traffic.
+/// Turning the VPN off is checked even when the periodic check is off.
 #[derive(Debug, Default)]
 pub struct Planner {
     seen: bool,
     stamp: String,
-    network: Option<u64>,
+    vpn: bool,
     period_due: Option<u64>,
-    network_due: Option<u64>,
+    vpn_due: Option<u64>,
     last: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    Periodic,
+    Vpn,
+}
+
 impl Planner {
-    pub fn tick(&mut self, now: u64, snapshot: &Snapshot, network: u64) -> bool {
+    pub fn tick(&mut self, now: u64, snapshot: &Snapshot) -> Option<Due> {
         let first = !self.seen;
         self.seen = true;
-        let moved = self.network.replace(network).is_some_and(|n| n != network);
         let applied_again = self.stamp != snapshot.stamp;
         self.stamp.clone_from(&snapshot.stamp);
+        let was_vpn = std::mem::replace(&mut self.vpn, snapshot.vpn);
         if !snapshot.on {
             self.period_due = None;
-            self.network_due = None;
-            return false;
+            self.vpn_due = None;
+            return None;
         }
         let period = u64::from(snapshot.interval_hours) * 3600;
         self.period_due = if snapshot.auto_check {
@@ -87,28 +93,30 @@ impl Planner {
         } else {
             None
         };
-        if moved {
-            let soon = (now + NETWORK_DELAY).max(self.last.map_or(0, |last| last + QUIET));
-            self.network_due = Some(soon);
+        if snapshot.vpn {
+            self.vpn_due = None;
+            return None;
         }
-        let due = match (self.period_due, self.network_due) {
+        if was_vpn {
+            let soon = (now + VPN_DELAY).max(self.last.map_or(0, |last| last + QUIET));
+            self.vpn_due = Some(soon);
+        }
+        let due = match (self.period_due, self.vpn_due) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
-        };
-        let Some(due) = due else {
-            return false;
-        };
+        }?;
         if now < due {
-            return false;
+            return None;
         }
         self.last = Some(now);
         if self.period_due.is_some_and(|d| now >= d) {
             self.period_due = Some(now + period);
         }
-        if self.network_due.is_some_and(|d| now >= d) {
-            self.network_due = None;
+        if self.vpn_due.is_some_and(|d| now >= d) {
+            self.vpn_due = None;
+            return Some(Due::Vpn);
         }
-        true
+        Some(Due::Periodic)
     }
 }
 
@@ -166,9 +174,7 @@ pub struct Tray<H: Host> {
     host: H,
     planner: Planner,
     snapshot: Snapshot,
-    network: u64,
     read_at: u64,
-    network_at: u64,
     running: Option<Running>,
     broken: bool,
     leaving: Leaving,
@@ -176,19 +182,15 @@ pub struct Tray<H: Host> {
 
 /// How often the files and the network are read, in seconds.
 const READ_EVERY: u64 = 2;
-const NETWORK_EVERY: u64 = 10;
 
 impl<H: Host> Tray<H> {
     pub fn new(host: H) -> Tray<H> {
         let snapshot = host.snapshot();
-        let network = host.network();
         Tray {
             host,
             planner: Planner::default(),
             snapshot,
-            network,
             read_at: 0,
-            network_at: 0,
             running: None,
             broken: false,
             leaving: Leaving::No,
@@ -201,13 +203,16 @@ impl<H: Host> Tray<H> {
             self.read_at = now;
             self.read();
         }
-        if now.abs_diff(self.network_at) >= NETWORK_EVERY {
-            self.network_at = now;
-            self.network = self.host.network();
-        }
-        let due = self.planner.tick(now, &self.snapshot, self.network);
-        if due && self.idle() {
-            self.start(Work::Check { repair: true }, false);
+        if let Some(due) = self.planner.tick(now, &self.snapshot)
+            && self.idle()
+        {
+            self.start(
+                Work::Check {
+                    repair: true,
+                    vpn: due == Due::Vpn,
+                },
+                false,
+            );
         }
         notice
     }
@@ -324,7 +329,13 @@ impl<H: Host> Tray<H> {
             Command::Open => return (true, None),
             Command::TurnOn if idle => self.start(Work::Enable, true),
             Command::TurnOff if idle => self.start(Work::Disable, true),
-            Command::Check if idle => self.start(Work::Check { repair: false }, true),
+            Command::Check if idle => self.start(
+                Work::Check {
+                    repair: false,
+                    vpn: false,
+                },
+                true,
+            ),
             Command::Stop => self.stop(),
             Command::ToggleAutoCheck => {
                 let result = self.host.set_auto_check(!self.snapshot.auto_check);

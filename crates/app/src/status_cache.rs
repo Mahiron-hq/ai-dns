@@ -51,7 +51,6 @@ mod tests {
             required_failing: 0,
             legacy: false,
             in_place: true,
-            environment_changed: false,
         }
     }
 
