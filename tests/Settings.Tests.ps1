@@ -237,7 +237,7 @@ Describe 'New version notice' {
     }
 
     It 'rejects <Case>' -ForEach @(
-        @{ Case = 'a foreign link'; Tag = 'v3.2.0'; Url = 'https://example.com/releases/tag/v1.1.0' }
+        @{ Case = 'a foreign link'; Tag = 'v1.1.0'; Url = 'https://example.com/releases/tag/v1.1.0' }
         @{ Case = 'a malformed tag'; Tag = 'latest'; Url = 'https://github.com/Mahiron-hq/ai-dns/releases/tag/latest' }
     ) {
         InModuleScope AIDNS -Parameters @{ Tag = $Tag; Url = $Url } {
