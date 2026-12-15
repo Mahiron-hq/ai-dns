@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [3.1.0] - 2026-10-22
+## [1.0.0] - 2026-10-22
 
 ### Added
 
@@ -40,7 +40,7 @@ All notable changes to this project are documented here. The format follows
   reports how many adapters a real rollback would change.
 - A dry-run rollback counted every browser policy twice.
 
-## [3.0.0] - 2026-10-20
+## [0.9.0] - 2026-10-20
 
 ### Added
 
@@ -79,10 +79,10 @@ All notable changes to this project are documented here. The format follows
   disabled, and the file keeps its encoding and line endings.
 - Native commands no longer turn their stderr output into script errors.
 
-### Migration from 2.x
+### Migration from earlier versions
 
-Machines enabled by 2.x can be rolled back by 3.0: the backup format is read as before. IPv6 that
-2.x left disabled is reported, and `-EnableIPv6` turns it back on.
+Machines enabled by earlier versions can be rolled back by 0.9.0: the backup format is read as
+before. IPv6 that earlier versions left disabled is reported, and `-EnableIPv6` turns it back on.
 
-[3.1.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v3.1.0
-[3.0.0]: https://github.com/Mahiron-hq/ai-dns/tree/c771289
+[1.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v1.0.0
+[0.9.0]: https://github.com/Mahiron-hq/ai-dns/tree/c771289

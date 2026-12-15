@@ -129,7 +129,7 @@
     'Disable.AdapterReset'         = '"{0}" -> DNS from DHCP (was {1})'
     'Disable.Ipv6On'               = '"{0}": IPv6 enabled'
     'Disable.Ipv6Failed'           = 'IPv6 on "{0}": {1}'
-    'Disable.Ipv6Hint'             = 'IPv6 is off on some adapters, but not by AI-DNS (or by version 2.x). To enable it everywhere: -EnableIPv6.'
+    'Disable.Ipv6Hint'             = 'IPv6 is off on some adapters, but not by AI-DNS (or by an earlier version). To enable it everywhere: -EnableIPv6.'
     'Disable.NrptRemoved'          = 'Rule removed: {0}'
     'Disable.NrptNone'             = 'No AI-DNS rules.'
     'Disable.NrptUnsupported'      = 'NRPT is not used in this Windows edition.'

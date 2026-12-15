@@ -1,5 +1,5 @@
 # backup.json (the pre-change snapshot) and state.json (what the last enable applied).
-# Field names are kept from the 2.x format so a machine enabled by 2.x can be rolled back by 3.x.
+# Field names are kept from the older format so a machine enabled by an earlier version can be rolled back.
 
 $script:BackupSchemaVersion = 3
 

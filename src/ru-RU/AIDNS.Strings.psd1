@@ -129,7 +129,7 @@
     'Disable.AdapterReset'         = '«{0}» → DNS автоматически (было: {1})'
     'Disable.Ipv6On'               = '«{0}»: IPv6 включён'
     'Disable.Ipv6Failed'           = 'IPv6 на «{0}»: {1}'
-    'Disable.Ipv6Hint'             = 'На некоторых адаптерах IPv6 выключен, но не AI-DNS (или версией 2.x). Включить везде: -EnableIPv6.'
+    'Disable.Ipv6Hint'             = 'На некоторых адаптерах IPv6 выключен, но не AI-DNS (или более ранней версией). Включить везде: -EnableIPv6.'
     'Disable.NrptRemoved'          = 'Удалено правило: {0}'
     'Disable.NrptNone'             = 'Правил AI-DNS нет.'
     'Disable.NrptUnsupported'      = 'NRPT в этой редакции Windows не используется.'

@@ -30,7 +30,7 @@ function Remove-AiDnsData {
 
 <#
 .SYNOPSIS
-    Deletes regenerable data: downloaded feeds and compiled engines, including the 2.x layout.
+    Deletes regenerable data: downloaded feeds and compiled engines, including the older layout.
 #>
 function Clear-AiDnsCache {
     $targets = @(Get-Item -LiteralPath $script:Paths.Cache -Force -ErrorAction SilentlyContinue) +

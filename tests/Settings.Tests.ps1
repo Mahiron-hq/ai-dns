@@ -231,13 +231,13 @@ Describe 'Strings for the settings' {
 Describe 'New version notice' {
     It 'reads a release of this repository' {
         $release = InModuleScope AIDNS {
-            ConvertFrom-ReleaseInfo ([pscustomobject]@{ tag_name = 'v3.2.0'; html_url = 'https://github.com/Mahiron-hq/ai-dns/releases/tag/v3.2.0' })
+            ConvertFrom-ReleaseInfo ([pscustomobject]@{ tag_name = 'v1.1.0'; html_url = 'https://github.com/Mahiron-hq/ai-dns/releases/tag/v1.1.0' })
         }
-        $release.Version | Should -Be ([version]'3.2.0')
+        $release.Version | Should -Be ([version]'1.1.0')
     }
 
     It 'rejects <Case>' -ForEach @(
-        @{ Case = 'a foreign link'; Tag = 'v3.2.0'; Url = 'https://example.com/releases/tag/v3.2.0' }
+        @{ Case = 'a foreign link'; Tag = 'v3.2.0'; Url = 'https://example.com/releases/tag/v1.1.0' }
         @{ Case = 'a malformed tag'; Tag = 'latest'; Url = 'https://github.com/Mahiron-hq/ai-dns/releases/tag/latest' }
     ) {
         InModuleScope AIDNS -Parameters @{ Tag = $Tag; Url = $Url } {

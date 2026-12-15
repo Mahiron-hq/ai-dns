@@ -158,7 +158,7 @@ Each row except the first and the last can be switched off in the settings. The 
 before the first change, and repeated enables never overwrite it. VPN and virtual adapters are not
 touched. The data directory is restricted to administrators, because it holds a compiled assembly
 loaded by an elevated process and the backup that drives registry restores. Backups written by
-version 2.x are read as well.
+backups of earlier versions are read as well.
 
 ### Providers
 
@@ -194,7 +194,7 @@ Invoke-Pester -Path .\tests
 
 | Tool | What it does |
 |---|---|
-| `tools\Build-Release.ps1` | Builds `dist\ai-dns-<version>.zip` with only the files needed to run ai-dns, plus its SHA-256 checksum. Every file must be committed |
+| `tools\Build-Release.ps1` | Builds `dist\ai-dns-<version>-windows.zip` with only the files needed to run ai-dns, plus `dist\SHA256SUMS.txt`. Every file must be committed |
 | `tools\Record-Demo.ps1 -LogPath <log>` | Renders the demo GIF in `docs\` from the log of a real run. Nothing is executed; the DNS in use before the run, VPN warnings and log paths are removed. Needs Python 3 with Pillow |
 
 ### Requirements
@@ -359,7 +359,7 @@ Disable и Update этот файл не трогают.
 раз, перед первым изменением, и повторные запуски её не перезаписывают. VPN и виртуальные адаптеры не
 затрагиваются. Доступ к служебной папке есть только у администраторов: в ней лежат собранная сборка,
 которую загружает процесс с повышенными правами, и копия, по которой восстанавливается реестр. Копии
-версии 2.x тоже читаются.
+копии старых версий тоже читаются.
 
 ### Провайдеры
 
@@ -394,7 +394,7 @@ Invoke-Pester -Path .\tests
 
 | Инструмент | Что делает |
 |---|---|
-| `tools\Build-Release.ps1` | Собирает `dist\ai-dns-<версия>.zip` только из файлов, нужных для работы, и контрольную сумму SHA-256. Все файлы должны быть закоммичены |
+| `tools\Build-Release.ps1` | Собирает `dist\ai-dns-<версия>-windows.zip` только из файлов, нужных для работы, и `dist\SHA256SUMS.txt`. Все файлы должны быть закоммичены |
 | `tools\Record-Demo.ps1 -LogPath <лог>` | Делает демонстрационный GIF в `docs\` из лога настоящего запуска. Ничего не запускает; DNS до запуска, предупреждения о VPN и пути логов убираются. Нужен Python 3 с Pillow |
 
 ### Требования
