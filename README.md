@@ -15,6 +15,7 @@
 <a href="LICENSE"><img src="assets/badges/license.svg" alt="License"></a>
 <a href="#установка"><img src="assets/badges/platform.svg" alt="Platform"></a>
 <a href="https://www.rust-lang.org"><img src="assets/badges/rust.svg" alt="Rust"></a>
+<a href="https://github.com/Mahiron-hq/ai-dns/releases"><img src="https://img.shields.io/github/downloads/Mahiron-hq/ai-dns/total?style=flat-square" alt="Downloads"></a>
 </p>
 
 <p align="center">
