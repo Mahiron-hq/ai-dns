@@ -550,12 +550,13 @@ mod tests {
         let Ok(name) = std::env::var("AIDNS_TEST_ADAPTER") else {
             return;
         };
+        let key = name.trim();
         let p = WindowsPlatform::new();
         let find = || {
             p.adapters()
                 .unwrap()
                 .into_iter()
-                .find(|a| a.name == name)
+                .find(|a| a.name.eq_ignore_ascii_case(key) || a.id.eq_ignore_ascii_case(key))
                 .unwrap_or_else(|| panic!("no adapter {name}"))
         };
         // The adapter list takes a moment to follow a change.
