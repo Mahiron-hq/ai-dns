@@ -44,7 +44,7 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 
 <div align="center">
 
-<a href="docs/demo-ru.gif"><img src="docs/demo-ru.gif" width="800" alt="Окно AI-DNS: включение, результат и настройки"></a>
+<a href="docs/demo-ru.gif"><img src="docs/demo-ru.gif" width="360" alt="Окно AI-DNS: включение, результат и настройки"></a>
 
 </div>
 
@@ -145,6 +145,12 @@ AI-сервисами, открытую страницу достаточно о
 для Windows – `ai-dns-cli.exe`). Установщик кладёт команду `ai-dns.exe` в подпапку `bin` и
 добавляет её в системный `PATH`, поэтому после установки `ai-dns` работает в любой консоли; при
 удалении запись убирается:
+
+<div align="center">
+
+<a href="docs/demo-cli-ru.gif"><img src="docs/demo-cli-ru.gif" width="640" alt="Запуск ai-dns enable в консоли"></a>
+
+</div>
 
 | Команда | Что делает |
 |---|---|
