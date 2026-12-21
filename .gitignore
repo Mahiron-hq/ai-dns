@@ -14,3 +14,17 @@ dist/
 .vs/
 .vscode/
 *.tmp
+.idea/
+
+# System files.
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Secrets.
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
