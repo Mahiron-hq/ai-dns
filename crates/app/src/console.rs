@@ -272,16 +272,8 @@ pub fn main(cli: Cli) -> i32 {
         });
         return Outcome::Failure as i32;
     }
-    let network = match aidns_probe::LiveNetwork::system() {
-        Ok(n) => n,
-        Err(e) => {
-            reporter.event(Event {
-                level: Level::Fail,
-                key: "Run.Network".into(),
-                args: vec![e.to_string()],
-            });
-            return Outcome::Failure as i32;
-        }
+    let Some(network) = network(action, &mut reporter) else {
+        return Outcome::Failure as i32;
     };
     let context = runner::Context {
         platform: platform.as_ref(),
@@ -306,6 +298,31 @@ pub fn main(cli: Cli) -> i32 {
         );
     }
     result.outcome as i32
+}
+
+/// Starts the network part. A rollback needs no trusted certificates, so it goes on without them.
+pub fn network(action: Action, reporter: &mut dyn Reporter) -> Option<aidns_probe::LiveNetwork> {
+    let mut fail = |key: &str, level, e: String| {
+        reporter.event(Event {
+            level,
+            key: key.into(),
+            args: vec![e],
+        })
+    };
+    match aidns_probe::LiveNetwork::system() {
+        Ok(n) => Some(n),
+        Err(e) if action == Action::Disable => {
+            fail("Run.NetworkLimited", Level::Warn, e.to_string());
+            aidns_probe::Config::without_tls()
+                .and_then(aidns_probe::LiveNetwork::new)
+                .map_err(|e| fail("Run.Network", Level::Fail, e.to_string()))
+                .ok()
+        }
+        Err(e) => {
+            fail("Run.Network", Level::Fail, e.to_string());
+            None
+        }
+    }
 }
 
 /// Creates the data directory with its permissions before a run that writes to it.

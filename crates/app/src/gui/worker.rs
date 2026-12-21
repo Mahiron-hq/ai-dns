@@ -127,14 +127,9 @@ pub fn start(action: Action, options: Options, lang: Lang, repaint: Box<dyn Fn()
             repaint();
             return;
         }
-        let network = match aidns_probe::LiveNetwork::system() {
-            Ok(n) => n.with_cancel(stop_for_network),
-            Err(e) => {
-                reporter.event(Event {
-                    level: aidns_core::flow::Level::Fail,
-                    key: "Run.Network".into(),
-                    args: vec![e.to_string()],
-                });
+        let network = match crate::console::network(action, &mut reporter) {
+            Some(n) => n.with_cancel(stop_for_network),
+            None => {
                 let _ = sender.send(Message::Done {
                     outcome: Outcome::Failure,
                     status: None,

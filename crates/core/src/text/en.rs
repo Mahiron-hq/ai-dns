@@ -447,6 +447,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Run.DataDir", "The data folder cannot be prepared: {0}"),
     ("Run.Network", "The network part could not start: {0}"),
     (
+        "Run.NetworkLimited",
+        "Trusted certificates could not be loaded ({0}). The rollback goes on without them.",
+    ),
+    (
         "Settings.Damaged",
         "{0} could not be read ({1}); the defaults are used and the file is kept until you change a setting.",
     ),

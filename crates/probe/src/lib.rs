@@ -70,8 +70,27 @@ fn alpn() -> Vec<Vec<u8>> {
     vec![b"h2".to_vec(), b"http/1.1".to_vec()]
 }
 
+/// TLS that trusts nothing: every HTTPS check fails, DNS still works.
+fn no_tls() -> Result<Arc<ClientConfig>, InitError> {
+    let mut config = ClientConfig::builder_with_provider(Arc::new(crate::crypto()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| InitError::Verifier(e.to_string()))?
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+    config.alpn_protocols = alpn();
+    Ok(Arc::new(config))
+}
+
 impl Config {
     pub fn system() -> Result<Config, InitError> {
+        Ok(Config {
+            tls: system_tls()?,
+            ..Config::without_tls()?
+        })
+    }
+
+    /// The system settings without trusted certificates, for runs that only undo changes.
+    pub fn without_tls() -> Result<Config, InitError> {
         Ok(Config {
             dns_port: 53,
             https_port: 443,
@@ -82,7 +101,7 @@ impl Config {
             probe_deadline: Duration::from_secs(15),
             parallelism: 96,
             allow_private: false,
-            tls: system_tls()?,
+            tls: no_tls()?,
             interception_targets: vec![
                 IpAddr::from([192, 0, 2, 1]),
                 IpAddr::from([198, 51, 100, 1]),
@@ -452,6 +471,27 @@ pub(crate) mod tests {
             }
         });
         (address, der)
+    }
+
+    #[test]
+    fn without_tls_nothing_is_trusted() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (address, _) = runtime.block_on(h2_server());
+        let config = Config {
+            https_port: address.port(),
+            allow_private: true,
+            ..Config::without_tls().unwrap()
+        };
+        let request = HttpsRequest {
+            address: address.ip(),
+            host: "localhost".into(),
+            path: "/dns-query".into(),
+            max_bytes: 1024,
+            headers: vec![],
+        };
+        let (result, _) = runtime.block_on(crate::https::run_one(&config, &request));
+        assert!(result.tcp_ok && !result.tls_ok, "{result:?}");
+        assert!(LiveNetwork::new(Config::without_tls().unwrap()).is_ok());
     }
 
     #[test]
