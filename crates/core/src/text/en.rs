@@ -54,7 +54,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Env.Tunnel",
-        "A VPN is connected: traffic goes through \"{0}\", so sites open through it. AI-DNS is usually not needed now, but you can turn it on.",
+        "A VPN is connected: traffic goes through \"{0}\".",
     ),
     (
         "Env.Proxy",
@@ -219,7 +219,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("DryRun.Skipped", "[dry run] {0}"),
     ("Verify.Works", "{0}: works, {1}"),
-    ("Verify.Uncertain", "{0}: probably works, {1}"),
+    ("Verify.Uncertain", "{0}: works with a caveat, {1}"),
     ("Verify.Fails", "{0}: does not work, {1}"),
     (
         "Verify.DryRun",
@@ -233,7 +233,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Enable.TestDone", "Check finished; nothing was changed."),
     (
         "Common.BrowsersRefreshed",
-        "No browser restart needed: the old connections to the AI services are closed. If an open page still behaves as before, reload it (F5), and if that does not help, restart the browser.",
+        "The old connections to the AI services are closed; no browser restart is needed. Reload open pages (F5).",
     ),
     (
         "Schedule.Failed",
@@ -245,9 +245,9 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Common.ManagedBrowser",
-        "Chrome and Edge now say \"Managed by your organization\": that is the secure DNS policy set by AI-DNS, and Disable removes it.",
+        "Chrome and Edge show \"Managed by your organization\": that is the AI-DNS setting. It goes away when AI-DNS is turned off.",
     ),
-    ("Common.CompletedWithIssues", "Finished with problems: {0}."),
+    ("Common.CompletedWithIssues", "Finished with problems: {0}. Details above."),
     (
         "Ledger.Damaged",
         "{0} cannot be read: {1}. It records what AI-DNS changed, so nothing has been changed yet.",
@@ -352,7 +352,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Status.AdapterSmart", "\"{0}\": {1} (smart DNS)"),
     ("Status.Route", "{0} -> {1}"),
     ("Status.Works", "{0} ({1}): works, {2}"),
-    ("Status.Uncertain", "{0} ({1}): probably works, {2}"),
+    ("Status.Uncertain", "{0} ({1}): works with a caveat, {2}"),
     ("Status.Fails", "{0} ({1}): does not work, {2}"),
     (
         "Status.Summary",
@@ -440,7 +440,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("ProbeError.Incomplete", "incomplete response"),
     (
         "Run.Busy",
-        "Another AI-DNS run is in progress; wait for it to finish.",
+        "Another AI-DNS run is in progress.",
     ),
     ("Run.Log", "Log: {0}"),
     (
@@ -495,7 +495,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Check.StillBroken",
-        "A required service does not work and no other smart DNS helped. Open AI-DNS for details.",
+        "A required service does not work and no other smart DNS helped. Details are in AI-DNS.",
     ),
     (
         "Check.Broken",
@@ -528,7 +528,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Card.Off", "Off"),
     (
         "Gui.Card.OffHint",
-        "Press \"Turn on\" to find a working smart DNS for the AI services.",
+        "Sites open without a smart DNS.",
     ),
     ("Gui.Card.Broken", "Not working: {0}"),
     (
@@ -622,9 +622,9 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Gui.Settings.AdvancedShow",
-        "Mode, your own servers and sites, import from 1.x. Click to open.",
+        "Mode, your own servers and sites, import from 1.x.",
     ),
-    ("Gui.Settings.AdvancedHide", "Click to close."),
+    ("Gui.Settings.AdvancedHide", "Mode, your own servers and sites, import from 1.x."),
     (
         "Gui.Autostart.NeedsInstall",
         "Only in the installed version: from an ordinary folder autostart is not safe.",
@@ -676,7 +676,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Ask.HostsTitle", "Your hosts file"),
     (
         "Gui.Ask.Hosts",
-        "These entries send the services to other addresses, probably on purpose:\n{0}\nComment them out so the smart DNS is used?",
+        "These entries send the services to other addresses:\n{0}\nComment them out so the smart DNS is used?",
     ),
     ("Gui.Ask.HostsDisable", "Comment them out"),
     ("Gui.Ask.HostsKeep", "Keep them"),
@@ -686,18 +686,18 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Ask.LedgerTitle", "The record of changes is damaged"),
     (
         "Gui.Ask.Ledger",
-        "AI-DNS cannot read what it changed earlier ({0}). Keep the damaged record aside and start a new one? What it described may then have to be undone by hand.",
+        "AI-DNS cannot read what it changed earlier ({0}). Keep the damaged record aside and start a new one? Its changes will then not be undone automatically.",
     ),
     ("Gui.Ask.LedgerNew", "Start a new record"),
     ("Gui.Guide.Title0", "Welcome"),
     (
         "Gui.Guide.Text0",
-        "AI-DNS finds a smart DNS through which ChatGPT, Claude, Gemini and other AI services open from your region, applies it and can undo everything later. The smart DNS sees the names of the sites it resolves; by default only the AI services' names are sent to it.",
+        "AI-DNS finds a smart DNS through which ChatGPT, Claude, Gemini and other AI services open from your region, applies it and undoes everything when turned off. By default the smart DNS gets only the AI services' names.",
     ),
     ("Gui.Guide.Title1", "Which services do you need?"),
     (
         "Gui.Guide.Text1",
-        "Required services must work, preferred ones are a plus. You can change this later in the settings.",
+        "Required services must work, preferred ones are a plus. The choice can be changed in the settings.",
     ),
     ("Gui.Guide.Title2", "Ready"),
     (
@@ -727,7 +727,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.AutoCheck", "Automatic check"),
     (
         "Gui.Settings.AutoCheckHint",
-        "Checks run while the AI-DNS icon is next to the clock: after it starts, when the network changes and every few hours, and only while AI-DNS is on. No window pops up; a notification tells you when something breaks.",
+        "While AI-DNS is on and its icon is next to the clock: after start, when the network changes and every few hours. A notification tells you when something breaks.",
     ),
     ("Gui.Settings.AutoCheckOn", "Check automatically"),
     ("Gui.Settings.Every", "Every"),
@@ -737,7 +737,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.Report", "Save an archive for support"),
     (
         "Gui.Settings.ReportHelp",
-        "An archive with the AI-DNS logs and settings, without the computer and user names. If something does not work, attach it to a problem report on GitHub so the cause is easier to find. It is only saved to disk and never sent anywhere.",
+        "The AI-DNS logs and settings without the computer and user names, for a problem report on GitHub. The archive is only saved to disk.",
     ),
     ("Gui.Settings.Project", "Project page and instructions"),
     ("Gui.Settings.Mode", "How the smart DNS is used"),
@@ -848,7 +848,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Enable.AlreadyOn",
-        "AI-DNS is already on ({0}) and the required services open. Nothing was changed. To pick another resolver or apply new settings, use \"Find again\" (the update command).",
+        "AI-DNS is already on ({0}) and the required services open. Nothing was changed. Another resolver: \"Find again\" (the update command).",
     ),
     (
         "Enable.OnButBroken",
@@ -905,7 +905,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Button.Restore", "Restore everything"),
     (
         "Gui.Hint.Enable",
-        "Finds a working resolver and sets up the computer. Everything can be undone.",
+        "Finds a working resolver and sets up the computer.",
     ),
     (
         "Gui.Hint.Disable",
