@@ -285,15 +285,16 @@ fn call_static(
         let mut signature = None;
         let mut unused = None;
         definition.GetMethod(PCWSTR(method_name.as_ptr()), 0, &mut signature, &mut unused)?;
-        let parameters = match (signature, inputs.is_empty()) {
-            (Some(signature), false) => {
+        // Some providers fail the call when a method with parameters gets none at all.
+        let parameters = match signature {
+            Some(signature) => {
                 let parameters = signature.SpawnInstance(0)?;
                 for (name, value) in inputs {
                     put(&parameters, name, value)?;
                 }
                 Some(parameters)
             }
-            _ => None,
+            None => None,
         };
         let mut output = None;
         services.ExecMethod(

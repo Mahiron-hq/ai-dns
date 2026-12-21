@@ -251,9 +251,17 @@ pub(crate) mod tests {
 
     /// UDP and TCP DNS on one port of 127.0.0.1.
     pub async fn dns_server() -> SocketAddr {
-        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let address = udp.local_addr().unwrap();
-        let tcp = TcpListener::bind(address).await.unwrap();
+        // Windows reserves TCP port ranges (Hyper-V, WinNAT) that a free UDP port may fall into.
+        let mut attempts = 0;
+        let (udp, address, tcp) = loop {
+            let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let address = udp.local_addr().unwrap();
+            match TcpListener::bind(address).await {
+                Ok(tcp) => break (udp, address, tcp),
+                Err(_) if attempts < 50 => attempts += 1,
+                Err(e) => panic!("no port free for both UDP and TCP: {e}"),
+            }
+        };
         tokio::spawn(async move {
             let mut buffer = vec![0u8; 1500];
             loop {
