@@ -7,11 +7,32 @@ use std::path::{Path, PathBuf};
 use aidns_core::platform::Platform;
 use aidns_core::text::{self, Lang};
 
-/// Replaces personal names in text.
+/// Where `needle` starts in `text` at or after `from`, in any letter case, and where it ends.
+fn find_any_case(text: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
+    text[from..].char_indices().find_map(|(offset, _)| {
+        let start = from + offset;
+        let mut rest = text[start..].chars();
+        let mut end = start;
+        for wanted in needle.chars() {
+            let c = rest.next()?;
+            if !c.to_lowercase().eq(wanted.to_lowercase()) {
+                return None;
+            }
+            end += c.len_utf8();
+        }
+        Some((start, end))
+    })
+}
+
+/// Replaces personal names in text, in any letter case: Windows does not keep one.
 pub fn anonymize(text: &str, names: &[String]) -> String {
     let mut out = text.to_string();
-    for name in names.iter().filter(|n| n.len() >= 2) {
-        out = out.replace(name.as_str(), "<redacted>");
+    for name in names.iter().filter(|n| n.chars().count() >= 2) {
+        let mut from = 0;
+        while let Some((start, end)) = find_any_case(&out, name, from) {
+            out.replace_range(start..end, "<redacted>");
+            from = start + "<redacted>".len();
+        }
     }
     out
 }
@@ -148,6 +169,14 @@ mod tests {
         assert_eq!(
             anonymize("PC-LEV said LEV", &["PC-LEV".into(), "x".into()]),
             "<redacted> said LEV"
+        );
+        assert_eq!(
+            anonymize("C:\\Users\\lev\\x, LEV, Lev", &["Lev".into()]),
+            "C:\\Users\\<redacted>\\x, <redacted>, <redacted>"
+        );
+        assert_eq!(
+            anonymize("ПЁТР и пётр", &["Пётр".into()]),
+            "<redacted> и <redacted>"
         );
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("enable-1.log"), "TEST-PC ran").unwrap();
