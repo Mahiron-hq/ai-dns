@@ -4,6 +4,7 @@
 mod blur;
 mod geometry;
 mod main_view;
+mod motion;
 pub mod settings_view;
 #[cfg(test)]
 mod testing;
@@ -130,6 +131,8 @@ pub struct App {
     found: bool,
     cat: Cat,
     backdrop: blur::Backdrop,
+    /// The screen drawn last and how many times it has changed, for the slide between them.
+    shown: (Screen, u64, f32),
 }
 
 impl App {
@@ -184,6 +187,15 @@ impl App {
             found: false,
             cat: Cat::Unread,
             backdrop: blur::Backdrop::default(),
+            shown: (
+                if first_run {
+                    Screen::Guide(0)
+                } else {
+                    Screen::Main
+                },
+                0,
+                0.0,
+            ),
             store,
         }
     }
@@ -290,6 +302,8 @@ impl App {
             return;
         }
         self.looked = std::time::Instant::now();
+        #[cfg(all(windows, not(test)))]
+        motion::watch_system(ctx);
         self.vpn = self.store.vpn();
         let now = self.store.stamp();
         if self.job.is_some() || self.screen != Screen::Main {
@@ -352,7 +366,8 @@ impl App {
                 ],
             ),
         };
-        egui::Window::new(title)
+        let share = motion::appear(ctx, egui::Id::unique("dialog-open"));
+        let shown = egui::Window::new(title)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -362,19 +377,23 @@ impl App {
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
                     for (label, answer) in buttons {
-                        if ui.button(label).clicked() {
+                        if widgets::plain(ui, &label).clicked() {
                             let _ = reply.send(answer);
                             self.question = None;
                         }
                     }
                 });
             });
+        if let Some(shown) = shown {
+            let window = &shown.response;
+            motion::grow_layer(ctx, window.layer_id, window.rect.center(), share);
+        }
     }
 
     fn guide(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, page: u8) {
         let step = [(page + 1).to_string(), "3".into()];
         widgets::muted(ui, &text::format(self.lang, "Gui.Guide.Step", &step));
-        widgets::progress_bar(ui, f32::from(page + 1) / 3.0);
+        widgets::progress_bar(ui, "guide", f32::from(page + 1) / 3.0, false);
         widgets::card(ui, |ui| {
             let font = theme::strong(ui.ctx(), 22.0);
             ui.label(RichText::new(self.t(&format!("Gui.Guide.Title{page}"))).font(font));
@@ -402,7 +421,7 @@ impl App {
                 self.start(ctx, Action::Status, Options::default());
             }
         }
-        if page > 0 && ui.button(self.t("Gui.Guide.Back")).clicked() {
+        if page > 0 && widgets::plain(ui, &self.t("Gui.Guide.Back")).clicked() {
             self.screen = Screen::Guide(page - 1);
         }
     }
@@ -431,14 +450,46 @@ impl App {
             }
             if self.screen == Screen::Main {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let button = egui::Button::new(self.t("Gui.Button.Settings"));
-                    if ui.add_enabled(self.job.is_none(), button).clicked() {
+                    let label = self.t("Gui.Button.Settings");
+                    let open = ui
+                        .add_enabled_ui(self.job.is_none(), |ui| widgets::plain(ui, &label))
+                        .inner;
+                    if open.clicked() {
                         self.settings = settings_view::SettingsView::load(self.store.clone());
                         self.screen = Screen::Settings;
                     }
                 });
             }
         });
+    }
+
+    /// How far the slide to the current screen has gone, 0 to 1. Going deeper comes in from
+    /// the right, going back from the left.
+    fn slide(&mut self, ctx: &egui::Context) -> f32 {
+        let (before, turns, _) = self.shown;
+        if before != self.screen {
+            let depth = |s: Screen| match s {
+                Screen::Guide(page) => f32::from(page),
+                Screen::Main => 10.0,
+                Screen::Settings => 11.0,
+            };
+            let side = if depth(self.screen) > depth(before) {
+                1.0
+            } else {
+                -1.0
+            };
+            self.shown = (self.screen, turns + 1, side);
+        }
+        if self.shown.1 == 0 {
+            return 1.0;
+        }
+        motion::animate(
+            ctx,
+            egui::Id::unique(("slide", self.shown.1)),
+            0.0,
+            1.0,
+            motion::SMOOTH,
+        )
     }
 
     fn watch_window(&mut self, tracker: geometry::Tracker) {
@@ -500,6 +551,10 @@ impl eframe::App for App {
         if ctx.cumulative_pass_nr() < 3 {
             ctx.request_repaint();
         }
+        #[cfg(not(test))]
+        if ctx.cumulative_pass_nr() == 0 {
+            motion::watch_system(ctx);
+        }
         self.poll(ctx);
         self.watch_changes(ctx);
         if let Some(found) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
@@ -525,6 +580,17 @@ impl eframe::App for App {
                     }
                 });
                 ui.add_space(8.0);
+                let share = self.slide(ctx);
+                let mut place = ui.available_rect_before_wrap();
+                place = place.translate(egui::vec2(self.shown.2 * 32.0 * (1.0 - share), 0.0));
+                let mut ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("screen", self.shown.1))
+                        .max_rect(place)
+                        .layout(*ui.layout()),
+                );
+                ui.multiply_opacity(share);
+                let ui = &mut ui;
                 match self.screen {
                     Screen::Guide(page) => {
                         widgets::scrolled(ui, |ui| self.guide(ui, ctx, page));

@@ -12,6 +12,7 @@ use aidns_core::settings::{
 use aidns_core::text::{self, Lang};
 use eframe::egui::{self, RichText};
 
+use super::motion;
 use super::theme::{palette, strong};
 use super::widgets::{self, Tone};
 use crate::autostart::Autostart;
@@ -218,7 +219,7 @@ impl SettingsView {
         let mut back = false;
         widgets::column(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button(t("Gui.Settings.Back")).clicked() {
+                if widgets::plain(ui, &t("Gui.Settings.Back")).clicked() {
                     back = true;
                 }
                 let font = strong(ui.ctx(), 18.0);
@@ -233,15 +234,15 @@ impl SettingsView {
             // Above the settings, where it is seen however long they are.
             if let Some(damage) = &self.state.damage {
                 let text = text::format(lang, "Gui.Settings.Damaged", std::slice::from_ref(damage));
-                widgets::callout(ui, Tone::Bad, |ui| {
+                widgets::callout(ui, "damaged", Tone::Bad, |ui| {
                     ui.label(text);
                 });
             }
             match &self.message {
-                Some(Note::Good(text)) => widgets::callout(ui, Tone::Ok, |ui| {
+                Some(Note::Good(text)) => widgets::callout(ui, "good", Tone::Ok, |ui| {
                     ui.label(text);
                 }),
-                Some(Note::Bad(text)) => widgets::callout(ui, Tone::Bad, |ui| {
+                Some(Note::Bad(text)) => widgets::callout(ui, "bad", Tone::Bad, |ui| {
                     ui.label(text);
                 }),
                 Some(Note::Saved) | None => {}
@@ -253,18 +254,17 @@ impl SettingsView {
             changed |= self.basic(ui, lang);
             ui.add_space(12.0);
             let title = t("Gui.Settings.Advanced");
-            let hint = t(if self.show_advanced {
-                "Gui.Settings.AdvancedHide"
-            } else {
-                "Gui.Settings.AdvancedShow"
-            });
+            let hint = t("Gui.Settings.AdvancedShow");
             widgets::card(ui, |ui| {
-                if widgets::action_row(ui, &title, Some(&hint)).clicked() {
+                if widgets::disclosure_row(ui, &title, Some(&hint), self.show_advanced).clicked() {
                     self.show_advanced = !self.show_advanced;
                 }
             });
-            if self.show_advanced {
-                changed |= self.advanced(ui, lang);
+            let id = ui.scope_id().with("advanced");
+            if let Some(more) =
+                motion::collapsible(ui, id, self.show_advanced, |ui| self.advanced(ui, lang))
+            {
+                changed |= more;
             }
         });
         if changed {
@@ -488,7 +488,7 @@ impl SettingsView {
                     std::slice::from_ref(&pending.domain),
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button(t("Gui.Ask.Apply")).clicked() {
+                    if widgets::plain(ui, &t("Gui.Ask.Apply")).clicked() {
                         s.custom_services.push(CustomService {
                             domain: pending.domain.clone(),
                             mode: Mode::Required,
@@ -497,7 +497,7 @@ impl SettingsView {
                         self.new_domain.clear();
                         changed = true;
                     }
-                    if ui.button(t("Gui.Ask.Cancel")).clicked() {
+                    if widgets::plain(ui, &t("Gui.Ask.Cancel")).clicked() {
                         self.pending_domain = None;
                     }
                 });
@@ -512,7 +512,7 @@ impl SettingsView {
                                 t("Gui.Settings.Domains"),
                             )
                         });
-                    if ui.button(t("Gui.Settings.Add")).clicked() {
+                    if widgets::plain(ui, &t("Gui.Settings.Add")).clicked() {
                         let table = s.service_table();
                         match normalize_user_domain(&self.new_domain) {
                             None => {
@@ -595,7 +595,7 @@ impl SettingsView {
                 .widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::TextInput, true, t("Gui.Settings.Import"))
                 });
-            if ui.button(t("Gui.Settings.ImportButton")).clicked() {
+            if widgets::plain(ui, &t("Gui.Settings.ImportButton")).clicked() {
                 let file = std::path::Path::new(self.import_path.trim()).join("settings.json");
                 match std::fs::read(&file)
                     .ok()
@@ -667,7 +667,7 @@ fn address_list(
                 .desired_width(140.0),
         )
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
-        if ui.button(text::get(lang, "Gui.Settings.Add")).clicked() {
+        if widgets::plain(ui, &text::get(lang, "Gui.Settings.Add")).clicked() {
             match aidns_core::net::parse_public_v4(input) {
                 Some(ip) if list.len() < LIST_LIMIT && !list.contains(&ip) => {
                     list.push(ip);

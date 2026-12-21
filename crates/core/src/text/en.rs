@@ -247,7 +247,10 @@ pub const TABLE: &[(&str, &str)] = &[
         "Common.ManagedBrowser",
         "Chrome and Edge show \"Managed by your organization\": that is the AI-DNS setting. It goes away when AI-DNS is turned off.",
     ),
-    ("Common.CompletedWithIssues", "Finished with problems: {0}. Details above."),
+    (
+        "Common.CompletedWithIssues",
+        "Finished with problems: {0}. Details above.",
+    ),
     (
         "Ledger.Damaged",
         "{0} cannot be read: {1}. It records what AI-DNS changed, so nothing has been changed yet.",
@@ -438,10 +441,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("ProbeError.Stalled", "transfer stalled"),
     ("ProbeError.BadResponse", "bad response"),
     ("ProbeError.Incomplete", "incomplete response"),
-    (
-        "Run.Busy",
-        "Another AI-DNS run is in progress.",
-    ),
+    ("Run.Busy", "Another AI-DNS run is in progress."),
     ("Run.Log", "Log: {0}"),
     (
         "Run.NotElevated",
@@ -526,10 +526,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Gui.Card.Checking", "Checking..."),
     ("Gui.Card.Off", "Off"),
-    (
-        "Gui.Card.OffHint",
-        "Sites open without a smart DNS.",
-    ),
+    ("Gui.Card.OffHint", "Sites open without a smart DNS."),
     ("Gui.Card.Broken", "Not working: {0}"),
     (
         "Gui.Card.BrokenHint",
@@ -624,7 +621,6 @@ pub const TABLE: &[(&str, &str)] = &[
         "Gui.Settings.AdvancedShow",
         "Mode, your own servers and sites, import from 1.x.",
     ),
-    ("Gui.Settings.AdvancedHide", "Mode, your own servers and sites, import from 1.x."),
     (
         "Gui.Autostart.NeedsInstall",
         "Only in the installed version: from an ordinary folder autostart is not safe.",

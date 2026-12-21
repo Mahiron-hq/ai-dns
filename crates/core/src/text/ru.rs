@@ -49,10 +49,7 @@ pub const TABLE: &[(&str, &str)] = &[
         "Env.Warp",
         "Работает Cloudflare WARP ({0}); в smart DNS уходят только домены сервисов.",
     ),
-    (
-        "Env.Tunnel",
-        "VPN подключён: трафик идёт через «{0}».",
-    ),
+    ("Env.Tunnel", "VPN подключён: трафик идёт через «{0}»."),
     (
         "Env.Proxy",
         "Система использует прокси на этом компьютере ({0}): браузеры идут через него, и smart DNS на них не влияет.",
@@ -423,10 +420,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("ProbeError.Stalled", "передача застряла"),
     ("ProbeError.BadResponse", "неверный ответ"),
     ("ProbeError.Incomplete", "неполный ответ"),
-    (
-        "Run.Busy",
-        "Уже выполняется другой запуск AI-DNS.",
-    ),
+    ("Run.Busy", "Уже выполняется другой запуск AI-DNS."),
     ("Run.Log", "Лог: {0}"),
     (
         "Run.NotElevated",
@@ -511,10 +505,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Gui.Card.Checking", "Проверяю..."),
     ("Gui.Card.Off", "Выключено"),
-    (
-        "Gui.Card.OffHint",
-        "Сайты открываются без smart DNS.",
-    ),
+    ("Gui.Card.OffHint", "Сайты открываются без smart DNS."),
     ("Gui.Card.Broken", "Не работает: {0}"),
     (
         "Gui.Card.BrokenHint",
@@ -612,7 +603,6 @@ pub const TABLE: &[(&str, &str)] = &[
         "Gui.Settings.AdvancedShow",
         "Режим, свои серверы и сайты, перенос из 1.x.",
     ),
-    ("Gui.Settings.AdvancedHide", "Режим, свои серверы и сайты, перенос из 1.x."),
     (
         "Gui.Autostart.NeedsInstall",
         "Доступно только в установленной версии: из обычной папки автозапуск небезопасен.",

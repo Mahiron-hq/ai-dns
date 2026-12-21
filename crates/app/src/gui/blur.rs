@@ -52,9 +52,14 @@ pub struct Backdrop {
 }
 
 impl Backdrop {
-    pub fn paint(&self, ctx: &egui::Context) {
+    /// Blurs by `amount` of the full strength, so the blur can fade in.
+    pub fn paint(&self, ctx: &egui::Context, amount: f32) {
+        if amount <= 0.02 {
+            return;
+        }
         let resources = self.resources.clone();
-        let callback = CallbackFn::new(move |info, painter| blur(&resources, info, painter));
+        let callback =
+            CallbackFn::new(move |info, painter| blur(&resources, amount, info, painter));
         let painter = ctx.layer_painter(LayerId::new(Order::Middle, Id::unique("backdrop-blur")));
         painter.add(Shape::Callback(PaintCallback {
             rect: ctx.content_rect(),
@@ -106,7 +111,12 @@ fn create(gl: &glow::Context) -> Option<Resources> {
     }
 }
 
-fn blur(shared: &Mutex<Option<Resources>>, info: egui::PaintCallbackInfo, painter: &Painter) {
+fn blur(
+    shared: &Mutex<Option<Resources>>,
+    amount: f32,
+    info: egui::PaintCallbackInfo,
+    painter: &Painter,
+) {
     let gl = painter.gl();
     let [width, height] = info.screen_size_px;
     if width == 0 || height == 0 {
@@ -150,7 +160,7 @@ fn blur(shared: &Mutex<Option<Resources>>, info: egui::PaintCallbackInfo, painte
         gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, 0, 0, width as i32, height as i32);
         gl.use_program(Some(res.program));
         gl.uniform_1_i32(res.sampler.as_ref(), 0);
-        gl.uniform_1_f32(res.spacing.as_ref(), 2.0 * info.pixels_per_point);
+        gl.uniform_1_f32(res.spacing.as_ref(), 2.0 * amount * info.pixels_per_point);
         gl.bind_vertex_array(Some(res.vao));
         gl.disable(glow::BLEND);
         gl.draw_arrays(glow::TRIANGLES, 0, 6);

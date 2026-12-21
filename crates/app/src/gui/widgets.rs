@@ -5,6 +5,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
+use super::motion::{self, PRESS, QUICK, SMOOTH};
 use super::theme::{Palette, palette, strong};
 
 /// The widest the content grows; a wider window gets margins.
@@ -140,9 +141,14 @@ fn caption_row(
     });
     // The hover background goes under the text.
     let background = ui.painter().add(Shape::Noop);
-    if response.hovered() && sense.senses_click() && ui.is_enabled() {
-        let shape = Shape::rect_filled(rect.expand2(vec2(8.0, 2.0)), 4, p.raised);
-        ui.painter().set(background, shape);
+    if sense.senses_click() {
+        let lit = response.hovered() && ui.is_enabled();
+        let hover = motion::spring(ui.ctx(), response.id.with("hover"), f32::from(lit), QUICK);
+        if hover > 0.0 {
+            let fill = p.raised.gamma_multiply(hover);
+            let shape = Shape::rect_filled(rect.expand2(vec2(8.0, 2.0)), 4, fill);
+            ui.painter().set(background, shape);
+        }
     }
     if response.has_focus() && sense.senses_click() {
         ui.painter().rect_stroke(
@@ -178,17 +184,25 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, description: Option<&
     });
     let p = palette(ui);
     let track = Rect::from_center_size(place.center(), SWITCH);
-    let how_on = ui.ctx().animate_bool(response.id, *on);
+    let how_on = motion::spring(ui.ctx(), response.id, f32::from(*on), SMOOTH);
+    let pressed = motion::spring(
+        ui.ctx(),
+        response.id.with("press"),
+        f32::from(response.is_pointer_button_down_on()),
+        PRESS,
+    );
     let radius = SWITCH.y / 2.0;
-    let fill = if *on { p.accent_fill } else { p.off };
+    let fill = p.off.lerp_to_gamma(p.accent_fill, how_on.clamp(0.0, 1.0));
     ui.painter()
         .rect(track, radius, fill, Stroke::NONE, StrokeKind::Outside);
-    let knob = pos2(
-        egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
-        track.center().y,
-    );
-    ui.painter()
-        .circle_filled(knob, radius - 3.0, Color32::WHITE);
+    // A held knob stretches a little, like a finger pressing on it.
+    let knob_radius = radius - 3.0;
+    let stretch = 5.0 * pressed;
+    let travel = (track.left() + radius + stretch * (1.0 - how_on))
+        ..=(track.right() - radius - stretch * how_on);
+    let centre = pos2(egui::lerp(travel, how_on), track.center().y);
+    let knob = Rect::from_center_size(centre, vec2(2.0 * knob_radius + stretch, 2.0 * knob_radius));
+    ui.painter().rect_filled(knob, knob_radius, Color32::WHITE);
     response
 }
 
@@ -201,21 +215,40 @@ pub fn action_row(ui: &mut Ui, title: &str, description: Option<&str>) -> Respon
         info.current_text_value = description.map(str::to_string);
         info
     });
-    let p = palette(ui);
-    let stroke = Stroke::new(
-        1.6_f32,
-        if response.hovered() {
-            p.accent
-        } else {
-            p.muted
-        },
-    );
-    let tip = pos2(place.right() - 3.0, place.center().y);
-    ui.painter()
-        .line_segment([tip + vec2(-5.0, -5.0), tip], stroke);
-    ui.painter()
-        .line_segment([tip + vec2(-5.0, 5.0), tip], stroke);
+    chevron(ui, &response, place, 0.0);
     response
+}
+
+/// A row that opens and closes what is under it; its arrow turns down when open.
+pub fn disclosure_row(ui: &mut Ui, title: &str, description: Option<&str>, open: bool) -> Response {
+    let (_, response, place) = caption_row(ui, title, description, 16.0, Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| {
+        let mut info = WidgetInfo::selected(egui::Role::Button, enabled, open, title);
+        info.current_text_value = description.map(str::to_string);
+        info
+    });
+    let turn = motion::spring(ui.ctx(), response.id.with("turn"), f32::from(open), SMOOTH);
+    chevron(ui, &response, place, turn);
+    response
+}
+
+/// An arrow pointing right, turned by `turn` quarters clockwise; it nudges right on hover.
+fn chevron(ui: &Ui, response: &Response, place: Rect, turn: f32) {
+    let p = palette(ui);
+    let lit = response.hovered() && ui.is_enabled();
+    let hover = motion::spring(ui.ctx(), response.id.with("arrow"), f32::from(lit), QUICK);
+    let color = p.muted.lerp_to_gamma(p.accent, hover);
+    let stroke = Stroke::new(1.6_f32, color);
+    let centre = pos2(
+        place.right() - 5.0 + 2.0 * hover * (1.0 - turn),
+        place.center().y,
+    );
+    let angle = turn * std::f32::consts::FRAC_PI_2;
+    let (sin, cos) = angle.sin_cos();
+    let at = |x: f32, y: f32| centre + vec2(x * cos - y * sin, x * sin + y * cos);
+    ui.painter()
+        .line(vec![at(-2.5, -5.0), at(2.5, 0.0), at(-2.5, 5.0)], stroke);
 }
 
 /// A row that starts something, with a question mark that explains it on hover.
@@ -232,7 +265,8 @@ pub fn action_row_help(
     let mark = ui.interact(area, response.id.with("help"), Sense::click());
     let enabled = ui.is_enabled();
     mark.widget_info(|| WidgetInfo::labeled(egui::Role::Label, enabled, help));
-    let color = if mark.hovered() { p.accent } else { p.muted };
+    let hover = motion::spring(ui.ctx(), mark.id, f32::from(mark.hovered()), QUICK);
+    let color = p.muted.lerp_to_gamma(p.accent, hover);
     ui.painter()
         .circle_stroke(centre, 9.0, Stroke::new(1.4_f32, color));
     ui.painter().text(
@@ -263,54 +297,243 @@ pub fn control_row<R>(
     control(&mut child)
 }
 
-/// One choice out of a few, all of them in sight.
+/// One choice out of a few, all of them in sight; the mark slides to the chosen one.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, String)]) -> bool {
     let p = palette(ui);
+    let id = ui.make_persistent_id(options.iter().map(|(_, l)| l).collect::<Vec<_>>());
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let enabled = ui.is_enabled();
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        for (option, label) in options {
+        let mark = ui.painter().add(Shape::Noop);
+        let mut places = Vec::new();
+        let mut chosen = 0;
+        for (index, (option, label)) in options.iter().enumerate() {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.clone(), font.clone(), p.text);
+            let size = galley.size() + vec2(20.0, 10.0);
+            let (rect, response) = ui.allocate_exact_size(size, Sense::click());
             let selected = value == option;
-            let text = RichText::new(label).color(if selected { Color32::WHITE } else { p.text });
-            let mut button = egui::Button::new(text).selected(selected);
+            response
+                .widget_info(|| WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
             if selected {
-                button = button.fill(p.accent_fill);
+                chosen = index;
             }
-            if ui.add(button).clicked() && !selected {
+            if response.clicked() && !selected {
                 *value = *option;
+                chosen = index;
                 changed = true;
+            }
+            let lit = response.hovered() && enabled;
+            let hover = motion::spring(ui.ctx(), response.id.with("hover"), f32::from(lit), QUICK);
+            let fill = p.raised.lerp_to_gamma(p.border, 0.5 * hover);
+            ui.painter().rect(
+                rect,
+                4,
+                fill,
+                Stroke::new(1.0_f32, p.border),
+                StrokeKind::Inside,
+            );
+            places.push((rect, galley, response.has_focus()));
+        }
+        if places.is_empty() {
+            return;
+        }
+        let at = motion::spring(ui.ctx(), id, chosen as f32, SMOOTH)
+            .clamp(0.0, (places.len() - 1) as f32);
+        let low = at.floor() as usize;
+        let high = at.ceil() as usize;
+        let rect = places[low].0.lerp_towards(&places[high].0, at - low as f32);
+        ui.painter()
+            .set(mark, Shape::rect_filled(rect, 4, p.accent_fill));
+        for (index, (rect, galley, focus)) in places.into_iter().enumerate() {
+            let near = (1.0 - (at - index as f32).abs()).clamp(0.0, 1.0);
+            let color = p.text.lerp_to_gamma(Color32::WHITE, near);
+            let place = rect.center() - galley.size() / 2.0;
+            ui.painter().galley(place, galley, color);
+            if focus {
+                ui.painter().rect_stroke(
+                    rect.expand(2.0),
+                    5,
+                    Stroke::new(2.0_f32, p.accent),
+                    StrokeKind::Outside,
+                );
             }
         }
     });
     changed
 }
 
-fn stretched(ui: &mut Ui, label: RichText, fill: Color32, stroke: Stroke, height: f32) -> Response {
-    let button = egui::Button::new(label)
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(4);
-    // A sized widget centres its text.
-    ui.add_sized(vec2(ui.available_width(), height), button)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Primary,
+    Secondary,
+    Plain,
+}
+
+/// A button that lights up under the pointer, sinks a little when pressed and blends into a
+/// new label instead of switching.
+pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
+    let p = palette(ui);
+    let enabled = ui.is_enabled();
+    let (font, height): (egui::FontId, f32) = match kind {
+        Kind::Primary => (strong(ui.ctx(), 17.0), 48.0),
+        Kind::Secondary => (strong(ui.ctx(), 16.0), 44.0),
+        Kind::Plain => (egui::TextStyle::Button.resolve(ui.style()), 30.0),
+    };
+    let (fill, stroke, ink) = match kind {
+        Kind::Primary => (p.accent_fill, Stroke::NONE, Color32::WHITE),
+        Kind::Secondary | Kind::Plain => (p.raised, Stroke::new(1.0_f32, p.border), p.text),
+    };
+    let ink = if enabled {
+        ink
+    } else {
+        ink.gamma_multiply(0.45)
+    };
+    let fonts = ui.painter().clone();
+    let layout = |text: &str, color: Color32, width: f32| {
+        fonts.layout(text.to_string(), font.clone(), color, width)
+    };
+    let width = match kind {
+        Kind::Plain => layout(label, ink, f32::INFINITY).size().x + 24.0,
+        _ => ui.available_width(),
+    };
+    let galley = layout(label, ink, width - 24.0);
+    let size = vec2(width, height.max(galley.size().y + 16.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let ctx = ui.ctx().clone();
+    let lit = response.hovered() && enabled;
+    let held = response.is_pointer_button_down_on() && enabled;
+    let hover = motion::spring(&ctx, response.id.with("hover"), f32::from(lit), QUICK);
+    let press = motion::spring(&ctx, response.id.with("press"), f32::from(held), PRESS);
+    let shown = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.03 * press));
+    let light = if p.dark {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    let mut fill = fill.lerp_to_gamma(light, 0.07 * hover + 0.05 * press);
+    if !enabled {
+        fill = fill.gamma_multiply(0.6);
+    }
+    ui.painter()
+        .rect(shown, 6, fill, stroke, StrokeKind::Inside);
+    if response.has_focus() {
+        let ring = Stroke::new(2.0_f32, p.accent);
+        ui.painter()
+            .rect_stroke(shown.expand(2.0), 8, ring, StrokeKind::Outside);
+    }
+    let (before, t) = motion::swap(&ctx, response.id.with("label"), &label.to_string(), QUICK);
+    let painter = ui.painter().with_clip_rect(shown);
+    let centred = |g: &std::sync::Arc<egui::Galley>| shown.center() - g.size() / 2.0;
+    if let Some(old) = before {
+        let old = layout(&old, ink.gamma_multiply(1.0 - t), width - 24.0);
+        painter.galley(centred(&old) - vec2(0.0, 8.0 * t), old, ink);
+    }
+    let fresh = layout(label, ink.gamma_multiply(t), width - 24.0);
+    painter.galley(centred(&galley) + vec2(0.0, 8.0 * (1.0 - t)), fresh, ink);
+    response
 }
 
 /// The one main action of a screen.
 pub fn primary(ui: &mut Ui, label: &str) -> Response {
-    let font = strong(ui.ctx(), 17.0);
-    let fill = palette(ui).accent_fill;
-    let text = RichText::new(label).font(font).color(Color32::WHITE);
-    stretched(ui, text, fill, Stroke::NONE, 48.0)
+    button(ui, label, Kind::Primary)
 }
 
 pub fn secondary(ui: &mut Ui, label: &str) -> Response {
-    let p = palette(ui);
-    let font = strong(ui.ctx(), 16.0);
-    let text = RichText::new(label).font(font);
-    stretched(ui, text, p.raised, Stroke::new(1.0_f32, p.border), 44.0)
+    button(ui, label, Kind::Secondary)
 }
 
-/// A message that needs to be seen, coloured by how serious it is.
-pub fn callout(ui: &mut Ui, tone: Tone, content: impl FnOnce(&mut Ui)) {
+pub fn plain(ui: &mut Ui, label: &str) -> Response {
+    button(ui, label, Kind::Plain)
+}
+
+/// A text link that opens and closes something, with a turning arrow.
+pub fn disclosure(ui: &mut Ui, label: &str, open: bool) -> Response {
+    let p = palette(ui);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, p.accent);
+    let size = galley.size() + vec2(18.0, 6.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, enabled, open, label));
+    let lit = response.hovered() && enabled;
+    let hover = motion::spring(ui.ctx(), response.id.with("hover"), f32::from(lit), QUICK);
+    let color = p.accent.lerp_to_gamma(p.text, 0.35 * hover);
+    let turn = motion::spring(ui.ctx(), response.id.with("turn"), f32::from(open), SMOOTH);
+    let centre = pos2(rect.left() + 5.0, rect.center().y);
+    let angle = turn * std::f32::consts::FRAC_PI_2;
+    let (sin, cos) = angle.sin_cos();
+    let at = |x: f32, y: f32| centre + vec2(x * cos - y * sin, x * sin + y * cos);
+    ui.painter().line(
+        vec![at(-2.0, -4.0), at(2.0, 0.0), at(-2.0, 4.0)],
+        Stroke::new(1.5_f32, color),
+    );
+    let top = rect.center().y - galley.size().y / 2.0;
+    ui.painter()
+        .galley(pos2(rect.left() + 16.0, top), galley, color);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            4,
+            Stroke::new(2.0_f32, p.accent),
+            StrokeKind::Outside,
+        );
+    }
+    response
+}
+
+/// Text that blends into its new wording, sliding up a little, instead of switching.
+pub fn fading_text(ui: &mut Ui, salt: &str, text: &str, font: egui::FontId, color: Color32) {
+    let width = ui.available_width();
+    let id = ui.scope_id().with(salt);
+    let (before, t) = motion::swap(ui.ctx(), id, &text.to_string(), SMOOTH);
+    if text.is_empty() && before.as_deref().is_none_or(str::is_empty) {
+        return;
+    }
+    let fonts = ui.painter().clone();
+    let layout = |text: &str, alpha: f32| {
+        fonts.layout(
+            text.to_string(),
+            font.clone(),
+            color.gamma_multiply(alpha),
+            width,
+        )
+    };
+    let fresh = layout(text, t);
+    let old = before.as_deref().map(|b| layout(b, 1.0 - t));
+    let height = match &old {
+        Some(old) => egui::lerp(old.size().y..=fresh.size().y, t),
+        None => fresh.size().y,
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, enabled, text));
+    let painter = ui
+        .painter()
+        .with_clip_rect(rect.expand2(vec2(2.0, 8.0)).intersect(ui.clip_rect()));
+    if let Some(old) = old {
+        painter.galley(rect.min - vec2(0.0, 6.0 * t), old, color);
+    }
+    painter.galley(rect.min + vec2(0.0, 6.0 * (1.0 - t)), fresh, color);
+}
+
+/// A message that needs to be seen, coloured by how serious it is; it slides open when it
+/// shows up. `key` tells it apart from the other messages of the screen.
+pub fn callout(ui: &mut Ui, key: &str, tone: Tone, content: impl FnOnce(&mut Ui)) {
+    let id = ui.scope_id().with(("callout", key));
+    motion::appearing(ui, id, |ui| {
+        ui.add_space(2.0);
+        tinted(ui, tone, content);
+    });
+}
+
+fn tinted(ui: &mut Ui, tone: Tone, content: impl FnOnce(&mut Ui)) {
     let p = palette(ui);
     let color = tone.color(p);
     Frame::new()
@@ -328,35 +551,96 @@ pub fn dot(painter: &egui::Painter, centre: egui::Pos2, color: Color32) {
     painter.circle_filled(centre, 5.0, color);
 }
 
-/// The large sign of the state: its shape tells it apart even without colour.
+/// The large sign of the state: its shape tells it apart even without colour. A new state
+/// blends in: the old sign shrinks away, the new one grows in and a check mark draws itself.
 pub fn status_sign(ui: &mut Ui, tone: Tone) {
     let p = palette(ui);
-    let color = tone.color(p);
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+    let ctx = ui.ctx().clone();
+    let (before, t) = motion::swap(&ctx, response.id, &tone, motion::GENTLE);
+    let ground = motion::color(
+        &ctx,
+        response.id.with("ground"),
+        tone.color(p),
+        motion::GENTLE,
+    );
     let centre = rect.center();
     let painter = ui.painter();
-    painter.circle_filled(centre, 26.0, color.gamma_multiply(0.18));
-    let line = Stroke::new(3.2_f32, color);
-    let at = |x: f32, y: f32| centre + vec2(x, y);
+    painter.circle_filled(centre, 26.0, ground.gamma_multiply(0.18));
+    if let Some(old) = before {
+        glyph(
+            &ctx,
+            painter,
+            centre,
+            old,
+            old.color(p).gamma_multiply(1.0 - t),
+            1.0 - 0.25 * t,
+            1.0,
+        );
+        glyph(
+            &ctx,
+            painter,
+            centre,
+            tone,
+            tone.color(p).gamma_multiply(t),
+            0.75 + 0.25 * t,
+            t,
+        );
+    } else {
+        glyph(&ctx, painter, centre, tone, tone.color(p), 1.0, 1.0);
+    }
+}
+
+fn glyph(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    centre: egui::Pos2,
+    tone: Tone,
+    color: Color32,
+    scale: f32,
+    drawn: f32,
+) {
+    let line = Stroke::new(3.2_f32 * scale, color);
+    let at = |x: f32, y: f32| centre + scale * vec2(x, y);
     match tone {
         Tone::Ok => {
-            painter.line_segment([at(-10.0, 0.0), at(-3.0, 8.0)], line);
-            painter.line_segment([at(-3.0, 8.0), at(11.0, -8.0)], line);
+            let path = [at(-10.0, 0.0), at(-3.0, 8.0), at(11.0, -8.0)];
+            painter.line(partial(&path, drawn), line);
         }
         Tone::Warn | Tone::Bad => {
             painter.line_segment([at(0.0, -11.0), at(0.0, 3.0)], line);
-            painter.circle_filled(at(0.0, 10.0), 2.4, color);
+            painter.circle_filled(at(0.0, 10.0), 2.4 * scale, color);
         }
         Tone::Off => {
-            crescent(painter, centre, 10.0, -1.05, 4.2, line);
+            crescent(painter, centre, 10.0 * scale, -1.05, 4.2, line);
             painter.line_segment([at(0.0, -13.0), at(0.0, -2.0)], line);
         }
         Tone::Busy => {
-            let turn = (ui.input(|i| i.time) * 5.0) as f32;
-            crescent(painter, centre, 12.0, turn, 4.2, line);
-            ui.ctx().request_repaint();
+            // The arc runs round and breathes, longer and shorter.
+            let time = ctx.input(|i| i.time) as f32;
+            let length = 2.6 + 1.4 * (time * 2.4).sin();
+            let from = time * 5.0 + 0.7 * (time * 2.4).cos();
+            crescent(painter, centre, 12.0 * scale, from, length, line);
+            ctx.request_repaint();
         }
     }
+}
+
+/// The first `share` of a polyline, so a stroke can be drawn as if by hand.
+fn partial(points: &[egui::Pos2], share: f32) -> Vec<egui::Pos2> {
+    let lengths: Vec<f32> = points.windows(2).map(|w| w[0].distance(w[1])).collect();
+    let mut left = lengths.iter().sum::<f32>() * share.clamp(0.0, 1.0);
+    let mut out = vec![points[0]];
+    for (pair, length) in points.windows(2).zip(lengths) {
+        if left >= length {
+            out.push(pair[1]);
+            left -= length;
+        } else {
+            out.push(pair[0] + (pair[1] - pair[0]) * (left / length.max(1e-3)));
+            break;
+        }
+    }
+    out
 }
 
 fn crescent(
@@ -376,13 +660,35 @@ fn crescent(
     painter.add(Shape::line(points, stroke));
 }
 
-pub fn progress_bar(ui: &mut Ui, fraction: f32) {
+/// A bar that glides to its new length; a `live` one has a light running along it.
+pub fn progress_bar(ui: &mut Ui, salt: &str, fraction: f32, live: bool) {
     let p = palette(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
+    let id = ui.scope_id().with(("progress", salt));
+    let shown = motion::animate(ui.ctx(), id, 0.0, fraction.clamp(0.0, 1.0), motion::GENTLE);
     ui.painter().rect_filled(rect, 4, p.raised);
     let mut done = rect;
-    done.set_width(rect.width() * fraction.clamp(0.0, 1.0));
+    done.set_width(rect.width() * shown.clamp(0.0, 1.0));
     ui.painter().rect_filled(done, 4, p.accent_fill);
+    if live && motion::enabled(ui.ctx()) && done.width() > 8.0 {
+        let time = ui.input(|i| i.time) as f32;
+        let x = done.left() + ((time * 0.7) % 1.4 - 0.2) * done.width();
+        let glow = Color32::from_white_alpha(70);
+        let clear = Color32::from_white_alpha(0);
+        let mut mesh = egui::Mesh::default();
+        let (top, bottom) = (done.top(), done.bottom());
+        for (dx, color) in [(-28.0, clear), (0.0, glow), (28.0, clear)] {
+            let column = (x + dx).clamp(done.left(), done.right());
+            mesh.colored_vertex(pos2(column, top), color);
+            mesh.colored_vertex(pos2(column, bottom), color);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 2, 3);
+        mesh.add_triangle(2, 3, 4);
+        mesh.add_triangle(3, 4, 5);
+        ui.painter().with_clip_rect(done).add(Shape::mesh(mesh));
+        ui.ctx().request_repaint();
+    }
 }
 
 #[cfg(test)]
