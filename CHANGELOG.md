@@ -64,6 +64,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The details of a run keep their full height when AI-DNS is on, and they are shown again after
+  the window is closed or hidden to the tray, until the next run.
 - "Hide to tray" when the window is minimized works again (the window gets no frames while
   minimized since egui 0.38).
 - Links open again, in the browser of the user rather than with administrator rights; copy and

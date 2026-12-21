@@ -184,6 +184,7 @@ impl App {
         starter: Starter,
     ) -> App {
         let vpn = store.vpn();
+        let run = store.last_run().unwrap_or_default();
         App {
             lang,
             screen: if first_run {
@@ -192,14 +193,14 @@ impl App {
                 Screen::Main
             },
             job: None,
-            events: Vec::new(),
+            events: run.events,
             steps: Vec::new(),
             question: None,
             status: None,
             last_outcome: None,
             last_action: None,
             follow_up: None,
-            last_log: None,
+            last_log: run.log,
             settings: settings_view::SettingsView::load(store.clone()),
             starter,
             show_details: false,
@@ -323,6 +324,10 @@ impl App {
                 self.check_after(ctx, (action, outcome));
             }
             if self.job.is_none() {
+                self.store.remember_run(crate::status_cache::Run {
+                    events: self.events.clone(),
+                    log: self.last_log.clone(),
+                });
                 self.announce(ctx);
             }
         }

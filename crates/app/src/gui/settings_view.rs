@@ -41,6 +41,11 @@ pub trait Store {
         None
     }
     fn remember_status(&self, _: &aidns_core::flow::status::Status) {}
+    /// The details of the last run, kept until the next one.
+    fn last_run(&self) -> Option<crate::status_cache::Run> {
+        None
+    }
+    fn remember_run(&self, _: crate::status_cache::Run) {}
     /// The named VPN tunnel that carries the traffic now, if any.
     fn vpn(&self) -> Option<String> {
         None
@@ -128,6 +133,16 @@ impl Store for SystemStore {
     fn remember_status(&self, status: &aidns_core::flow::status::Status) {
         if let Some(dir) = crate::config::user_dir() {
             crate::status_cache::save(&dir, aidns_system::unix_now(), &self.stamp(), status);
+        }
+    }
+
+    fn last_run(&self) -> Option<crate::status_cache::Run> {
+        crate::status_cache::last_run(&crate::config::user_dir()?)
+    }
+
+    fn remember_run(&self, run: crate::status_cache::Run) {
+        if let Some(dir) = crate::config::user_dir() {
+            std::thread::spawn(move || crate::status_cache::save_run(&dir, &run));
         }
     }
 

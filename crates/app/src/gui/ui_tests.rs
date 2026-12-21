@@ -13,7 +13,7 @@ use egui_kittest::kittest::Queryable;
 
 use super::testing::{Jobs, MemoryStore, click, en, has, settle, starter};
 use super::worker::{Answer, Message, Question};
-use super::{App, Screen};
+use super::{App, MIN_SIZE, Screen};
 use crate::runner::Action;
 
 fn service(id: &str, mode: Mode, ok: bool, uncertain: bool) -> ServiceStatus {
@@ -214,7 +214,7 @@ fn the_three_claude_code_checks_are_one_row() {
 
 #[test]
 fn a_run_shows_progress_questions_and_the_result() {
-    let (mut h, jobs, _) = app(false);
+    let (mut h, jobs, store) = app(false);
     assert!(has(&h, &en("Gui.Card.Unknown")));
     click(&mut h, "Gui.Button.Enable");
     send(
@@ -284,6 +284,13 @@ fn a_run_shows_progress_questions_and_the_result() {
     click(&mut h, "Gui.Details.Show");
     assert!(has(&h, "Note line") && !has(&h, "Trace line") && has(&h, "enable.log"));
     click(&mut h, "Gui.Details.Hide");
+    let kept = store
+        .run
+        .borrow()
+        .clone()
+        .expect("the run is kept for the next window");
+    assert!(kept.events.iter().any(|e| e.args == ["Warn line"]));
+    assert_eq!(kept.log.as_deref(), Some("C:/logs/enable.log"));
     click(&mut h, "Gui.Button.Check");
     send(&mut h, &jobs, done(Outcome::Success, Some(status(true))));
     assert!(
@@ -620,4 +627,37 @@ fn a_vpn_is_shown_as_a_warning_without_starting_checks() {
     settle(&mut h);
     assert_eq!(jobs.borrow().len(), before);
     assert!(has(&h, &line));
+}
+
+#[test]
+fn details_of_the_last_run_are_shown_again_and_stay_readable() {
+    let store = MemoryStore::new();
+    *store.cached.borrow_mut() = Some(status(true));
+    *store.run.borrow_mut() = Some(crate::status_cache::Run {
+        events: (0..40)
+            .map(|k| Event {
+                level: Level::Ok,
+                key: "Run.Log".into(),
+                args: vec![format!("line {k}")],
+            })
+            .collect(),
+        log: Some("enable.log".into()),
+    });
+    let jobs = Jobs::default();
+    let (j, s) = (jobs.clone(), store.clone());
+    let mut h = Harness::builder()
+        .with_size(MIN_SIZE)
+        .build_eframe(move |_| App::with(Lang::En, false, s, starter(j)));
+    h.state_mut().look_every = std::time::Duration::ZERO;
+    settle(&mut h);
+    assert!(has(&h, &en("Gui.Card.On")));
+    // The toggle is below the fold of the smallest window.
+    h.state_mut().show_details = true;
+    settle(&mut h);
+    let toggle = h.get_by_label(&en("Gui.Details.Hide")).rect();
+    let last = h.get_by_label("Log: enable.log").rect();
+    assert!(
+        last.bottom() - toggle.bottom() > 200.0,
+        "the details keep their height when the page is long"
+    );
 }

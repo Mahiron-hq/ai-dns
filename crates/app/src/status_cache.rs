@@ -2,11 +2,13 @@
 
 use std::path::Path;
 
+use aidns_core::flow::Event;
 use aidns_core::flow::status::Status;
 use aidns_core::platform::Platform;
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "last-status.json";
+const RUN_FILE: &str = "last-run.json";
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -52,6 +54,25 @@ pub fn fresh(dir: &Path, now: u64, stamp: &str, max_age: u64) -> Option<Status> 
         .then_some(saved.status)
 }
 
+/// The lines of the last run and its log, shown again until the next run.
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+pub struct Run {
+    pub events: Vec<Event>,
+    pub log: Option<String>,
+}
+
+pub fn save_run(dir: &Path, run: &Run) {
+    if let Ok(text) = serde_json::to_string(run) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(dir.join(RUN_FILE), text);
+    }
+}
+
+pub fn last_run(dir: &Path) -> Option<Run> {
+    let text = std::fs::read_to_string(dir.join(RUN_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +110,23 @@ mod tests {
         assert_eq!(fresh(dir.path(), 900, "a|1", 120), None);
         std::fs::write(dir.path().join(FILE), "{").unwrap();
         assert_eq!(fresh(dir.path(), 1010, "a|1", 120), None);
+    }
+
+    #[test]
+    fn the_last_run_is_kept_between_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(last_run(dir.path()), None);
+        let run = Run {
+            events: vec![Event {
+                level: aidns_core::flow::Level::Ok,
+                key: "Run.Log".into(),
+                args: vec!["1".into()],
+            }],
+            log: Some("x.log".into()),
+        };
+        save_run(dir.path(), &run);
+        assert_eq!(last_run(dir.path()), Some(run));
+        std::fs::write(dir.path().join(RUN_FILE), "{").unwrap();
+        assert_eq!(last_run(dir.path()), None);
     }
 }

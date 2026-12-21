@@ -549,6 +549,7 @@ impl App {
         egui::ScrollArea::vertical()
             .id_salt("details")
             .max_height(240.0)
+            .min_scrolled_height(240.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -565,7 +566,6 @@ impl App {
                     ui.add(
                         egui::Label::new(RichText::new(line).small().color(color))
                             .selectable(true)
-                            .selectable(true)
                             .wrap(),
                     );
                 }
@@ -573,7 +573,6 @@ impl App {
                     let line = text::format(self.lang, "Run.Log", std::slice::from_ref(log));
                     ui.add(
                         egui::Label::new(RichText::new(line).small().color(p.muted))
-                            .selectable(true)
                             .selectable(true)
                             .wrap(),
                     );

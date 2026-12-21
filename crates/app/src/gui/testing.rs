@@ -24,6 +24,7 @@ pub struct MemoryStore {
     pub stamp: RefCell<String>,
     pub vpn: RefCell<Option<String>>,
     pub cached: RefCell<Option<aidns_core::flow::status::Status>>,
+    pub run: RefCell<Option<crate::status_cache::Run>>,
 }
 
 impl MemoryStore {
@@ -41,6 +42,7 @@ impl MemoryStore {
             stamp: RefCell::new(String::new()),
             vpn: RefCell::new(None),
             cached: RefCell::new(None),
+            run: RefCell::new(None),
         })
     }
 }
@@ -94,6 +96,14 @@ impl Store for MemoryStore {
 
     fn remember_status(&self, status: &aidns_core::flow::status::Status) {
         *self.cached.borrow_mut() = Some(status.clone());
+    }
+
+    fn last_run(&self) -> Option<crate::status_cache::Run> {
+        self.run.borrow_mut().take()
+    }
+
+    fn remember_run(&self, run: crate::status_cache::Run) {
+        *self.run.borrow_mut() = Some(run);
     }
 }
 
