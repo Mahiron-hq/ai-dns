@@ -13,6 +13,8 @@ pub struct Palette {
     pub raised: Color32,
     pub hover: Color32,
     pub border: Color32,
+    /// The outline of controls: 3:1 against the surface and the background (WCAG 1.4.11).
+    pub control: Color32,
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
@@ -35,6 +37,7 @@ pub const DARK: Palette = Palette {
     raised: rgb(0x272C35),
     hover: rgb(0x303641),
     border: rgb(0x303641),
+    control: rgb(0x6B7385),
     text: rgb(0xECEEF3),
     muted: rgb(0xA3ABBA),
     accent: rgb(0x6AA4FF),
@@ -42,7 +45,7 @@ pub const DARK: Palette = Palette {
     ok: rgb(0x46C06F),
     warn: rgb(0xE8A92A),
     bad: rgb(0xF2665C),
-    off: rgb(0x7C8494),
+    off: rgb(0x8F97A6),
 };
 
 pub const LIGHT: Palette = Palette {
@@ -52,6 +55,7 @@ pub const LIGHT: Palette = Palette {
     raised: rgb(0xEBEEF4),
     hover: rgb(0xE0E5EE),
     border: rgb(0xDADFE8),
+    control: rgb(0x80879A),
     text: rgb(0x171B23),
     muted: rgb(0x565E6D),
     accent: rgb(0x1D5BD6),
@@ -59,7 +63,7 @@ pub const LIGHT: Palette = Palette {
     ok: rgb(0x1B7F40),
     warn: rgb(0x9A6200),
     bad: rgb(0xC02E27),
-    off: rgb(0x6D7584),
+    off: rgb(0x5F6776),
 };
 
 pub fn palette(ui: &egui::Ui) -> Palette {
@@ -133,7 +137,7 @@ fn visuals(p: Palette) -> Visuals {
     ] {
         state.bg_fill = fill;
         state.weak_bg_fill = fill;
-        state.bg_stroke = Stroke::new(1.0_f32, p.border);
+        state.bg_stroke = Stroke::new(1.0_f32, p.control);
         state.corner_radius = 4.into();
     }
     widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent);
@@ -206,9 +210,15 @@ mod tests {
                     );
                 }
             }
-            for (name, colour) in [("text", p.text), ("muted", p.muted)] {
+            for (name, colour) in [("text", p.text), ("muted", p.muted), ("off", p.off)] {
                 let ratio = contrast(colour, p.raised);
                 assert!(ratio >= 4.5, "dark {}: {name} on raised {ratio:.2}", p.dark);
+            }
+            for base in [p.surface, p.background] {
+                let ratio = contrast(p.off, base);
+                assert!(ratio >= 4.5, "dark {}: off {ratio:.2}", p.dark);
+                let ratio = contrast(p.control, base);
+                assert!(ratio >= 3.0, "dark {}: control outline {ratio:.2}", p.dark);
             }
             for (name, tone) in [
                 ("ok", p.ok),
