@@ -993,6 +993,7 @@ mod tests {
                 before: None,
                 written_sha256: ledger::sha256_hex(b"ours"),
                 before_link: None,
+                created_dirs: vec![],
             },
             pending: false,
         });

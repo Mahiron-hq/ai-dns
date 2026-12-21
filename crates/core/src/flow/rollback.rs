@@ -211,6 +211,7 @@ fn undo_one(
             before,
             written_sha256,
             before_link,
+            created_dirs,
         } => {
             let before_bytes = before.as_deref().and_then(ledger::decode_bytes);
             let decision = match p.read_link(path)? {
@@ -237,7 +238,14 @@ fn undo_one(
                         match (&before_bytes, before_link) {
                             (_, Some(target)) => p.make_link(path, target)?,
                             (Some(b), None) => p.write_file(path, b)?,
-                            (None, None) => p.remove_file(path)?,
+                            (None, None) => {
+                                p.remove_file(path)?;
+                                for dir in created_dirs {
+                                    if !p.remove_empty_key(dir).unwrap_or(false) {
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                     summary.resolver_touched |=
@@ -441,6 +449,7 @@ mod tests {
                 before: None,
                 written_sha256: sha256_hex(b"ours"),
                 before_link: None,
+                created_dirs: vec![],
             },
         ];
         for r in records {
@@ -526,6 +535,7 @@ mod tests {
             before: Some(ledger::encode_bytes(b"old")),
             written_sha256: sha256_hex(b"ours"),
             before_link: None,
+            created_dirs: vec![],
         });
         l.begin(Change::HostsMarked);
         let summary = deps_with(&p, &TestNet::default(), |d| {
@@ -547,6 +557,7 @@ mod tests {
             before: None,
             written_sha256: sha256_hex(b"edited"),
             before_link: None,
+            created_dirs: vec![],
         });
         l.begin(Change::HostsMarked);
         p.state.borrow_mut().files.remove("hosts");
@@ -560,6 +571,7 @@ mod tests {
             before: None,
             written_sha256: "other".into(),
             before_link: None,
+            created_dirs: vec![],
         });
         p.state
             .borrow_mut()
@@ -580,6 +592,7 @@ mod tests {
             before: None,
             written_sha256: sha256_hex(b"ours"),
             before_link: Some("stub".into()),
+            created_dirs: vec![],
         };
         let run = |l: &mut Ledger| {
             deps_with(&p, &TestNet::default(), |d| {

@@ -131,8 +131,9 @@ pub trait Platform {
     fn policy(&self, key: &str, name: &str) -> SysResult<Option<RegValue>>;
     fn set_policy(&self, key: &str, name: &str, value: &RegValue) -> SysResult<()>;
     fn remove_policy(&self, key: &str, name: &str) -> SysResult<()>;
+    /// A registry key on Windows, a folder on Linux.
     fn key_exists(&self, key: &str) -> SysResult<bool>;
-    /// Removes a key that has neither values nor subkeys; returns whether it was removed.
+    /// Removes a key (on Linux a folder) that holds nothing; returns whether it was removed.
     fn remove_empty_key(&self, key: &str) -> SysResult<bool>;
 
     fn read_file(&self, path: &str) -> SysResult<Option<Vec<u8>>>;

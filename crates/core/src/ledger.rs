@@ -79,6 +79,9 @@ pub enum Change {
         /// The link target when the path was a symbolic link before AI-DNS wrote it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before_link: Option<String>,
+        /// Folders made for the file, deepest first; removed again when they are empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        created_dirs: Vec<String>,
     },
 }
 
@@ -247,6 +250,7 @@ fn merge_change(old: &Change, new: Change) -> Change {
             Change::File {
                 before,
                 before_link,
+                created_dirs,
                 ..
             },
             Change::File {
@@ -259,6 +263,7 @@ fn merge_change(old: &Change, new: Change) -> Change {
             before: before.clone(),
             written_sha256,
             before_link: before_link.clone(),
+            created_dirs: created_dirs.clone(),
         },
         (_, new) => new,
     }
@@ -637,6 +642,7 @@ mod tests {
                 before: None,
                 written_sha256: text(),
                 before_link: None,
+                created_dirs: vec![],
             },
         ];
         for change in all {
@@ -700,12 +706,14 @@ mod tests {
             before: None,
             written_sha256: "a".into(),
             before_link: Some("/run/x".into()),
+            created_dirs: vec![],
         });
         l.begin(Change::File {
             path: "/etc/x".into(),
             before: Some("b".into()),
             written_sha256: "c".into(),
             before_link: None,
+            created_dirs: vec![],
         });
         assert!(
             matches!(&l.records[2].change, Change::File { before: None, written_sha256, before_link: Some(_), .. } if written_sha256 == "c")

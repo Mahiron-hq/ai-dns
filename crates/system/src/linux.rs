@@ -219,11 +219,13 @@ impl Platform for LinuxPlatform {
     fn remove_policy(&self, _: &str, _: &str) -> SysResult<()> {
         Ok(())
     }
-    fn key_exists(&self, _: &str) -> SysResult<bool> {
-        Ok(false)
+    fn key_exists(&self, dir: &str) -> SysResult<bool> {
+        Ok(std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
     }
-    fn remove_empty_key(&self, _: &str) -> SysResult<bool> {
-        Ok(false)
+    fn remove_empty_key(&self, dir: &str) -> SysResult<bool> {
+        files::check_path(Path::new(dir))?;
+        // Fails on a folder that still holds anything.
+        Ok(std::fs::remove_dir(dir).is_ok())
     }
 
     fn read_file(&self, path: &str) -> SysResult<Option<Vec<u8>>> {

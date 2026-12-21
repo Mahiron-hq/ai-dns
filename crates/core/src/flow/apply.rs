@@ -9,7 +9,7 @@ use super::search::Found;
 use super::{Deps, HostsChoice, save_ledger};
 use crate::hosts::{HostsFile, managed_domains};
 use crate::ledger::{Applied, Change, Ledger, RegValue, encode_bytes, sha256_hex};
-use crate::platform::{MARK, PlatformKind, SysError};
+use crate::platform::{MARK, Platform, PlatformKind, SysError};
 use crate::services::Mode;
 use crate::settings::{ApplyMode, HostsPolicy, Settings};
 
@@ -74,6 +74,21 @@ pub const LINUX_POLICY_DIRS: &[&str] = &[
     "/etc/opt/edge/policies/managed",
     "/etc/brave/policies/managed",
 ];
+/// The folders of `dir` that do not exist yet, deepest first.
+fn missing_dirs(platform: &dyn Platform, dir: &str) -> Vec<String> {
+    let mut missing = Vec::new();
+    let mut current = Some(std::path::Path::new(dir));
+    while let Some(p) = current {
+        let name = p.to_string_lossy();
+        if name.is_empty() || name == "/" || platform.key_exists(&name).unwrap_or(true) {
+            break;
+        }
+        missing.push(name.into_owned());
+        current = p.parent();
+    }
+    missing
+}
+
 pub const LINUX_POLICY: &[u8] =
     b"{\n  \"DnsOverHttpsMode\": \"off\",\n  \"BuiltInDnsClientEnabled\": false\n}\n";
 const POLICY_ROOT: &str = "HKLM:\\SOFTWARE\\Policies";
@@ -442,6 +457,7 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
                     before: before.as_deref().map(encode_bytes),
                     written_sha256: sha256_hex(&content),
                     before_link,
+                    created_dirs: vec![],
                 };
                 let written = content.clone();
                 let target_path = path.clone();
@@ -568,6 +584,7 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
                     before: before.as_deref().map(encode_bytes),
                     written_sha256: sha256_hex(LINUX_POLICY),
                     before_link: None,
+                    created_dirs: missing_dirs(run.deps.platform, dir),
                 };
                 let p = path.clone();
                 run.change(change, format!("write {path}"), move |d| {
@@ -1152,6 +1169,54 @@ mod tests {
         let state = linux.state.borrow();
         assert_eq!(state.links.get(&path), Some(&stub));
         assert!(!state.files.contains_key(&path));
+    }
+
+    #[test]
+    fn policy_folders_made_for_the_files_go_away_with_them() {
+        let net = crate::flow::search::tests::world().1;
+        let linux = FakePlatform::linux(State {
+            adapters: vec![crate::flow::search::tests::wifi()],
+            keys: vec!["/etc".into(), "/etc/opt".into(), "/etc/brave".into()],
+            ..State::default()
+        });
+        let mut found = find(&linux, &net, &Settings::default());
+        found.settings.system.browser_policies = true;
+        let mut ledger = Ledger::new("PC", "now");
+        deps_with(&linux, &net, |d| apply(d, &found, &mut ledger, false));
+        let made = |l: &Ledger, path: &str| match l.find(&format!("file:{path}/ai-dns.json")) {
+            Some(crate::ledger::Record {
+                change: Change::File { created_dirs, .. },
+                ..
+            }) => created_dirs.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            made(&ledger, "/etc/opt/chrome/policies/managed"),
+            [
+                "/etc/opt/chrome/policies/managed",
+                "/etc/opt/chrome/policies",
+                "/etc/opt/chrome"
+            ]
+        );
+        assert_eq!(
+            made(&ledger, "/etc/brave/policies/managed"),
+            ["/etc/brave/policies/managed", "/etc/brave/policies"]
+        );
+        // The fake has no folders of its own: these stand for the ones the write made.
+        for dir in [
+            "/etc/opt/chrome",
+            "/etc/opt/chrome/policies",
+            "/etc/opt/chrome/policies/managed",
+        ] {
+            linux.state.borrow_mut().keys.push(dir.into());
+        }
+        deps_with(&linux, &net, |d| {
+            crate::flow::rollback::rollback(d, &mut ledger, &|_| true, false, false)
+        });
+        assert_eq!(
+            linux.state.borrow().keys,
+            ["/etc", "/etc/opt", "/etc/brave"]
+        );
     }
 
     #[test]
