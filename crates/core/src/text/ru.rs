@@ -163,6 +163,14 @@ pub const TABLE: &[(&str, &str)] = &[
         "{0}: не удалось направить на smart DNS. Ответ системы: {1}",
     ),
     ("Apply.Resolver", "{0}: записаны серверы {1}"),
+    (
+        "Apply.ResolverUnreadable",
+        "Не удалось прочитать {0}, файл оставлен как есть. Ответ системы: {1}",
+    ),
+    (
+        "Apply.ResolverLink",
+        "{0} был ссылкой на {1}; при откате ссылка вернётся. Программа, которая им управляет (NetworkManager, resolvconf), может перезаписать файл.",
+    ),
     ("Apply.Doh", "DNS-over-HTTPS включён для {0}."),
     (
         "Apply.DohStrict",

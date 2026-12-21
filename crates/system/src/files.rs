@@ -77,6 +77,15 @@ pub fn write(path: &str, content: &[u8]) -> SysResult<()> {
             .create_new(true)
             .open(&temp)?;
         file.write_all(content)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // The mode must not depend on the umask: a 0600 resolv.conf breaks name lookups.
+            let mode = fs::metadata(target)
+                .map(|m| m.permissions().mode() & 0o7777)
+                .unwrap_or(0o644);
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
         file.sync_all()?;
         drop(file);
         let readonly = fs::metadata(target)
@@ -100,6 +109,28 @@ pub fn write(path: &str, content: &[u8]) -> SysResult<()> {
         let _ = fs::remove_file(&temp);
     }
     result.map_err(|e| failed(target, e))
+}
+
+pub fn read_link(path: &str) -> SysResult<Option<String>> {
+    let p = Path::new(path);
+    if !fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Ok(None);
+    }
+    let target = fs::read_link(p).map_err(|e| failed(p, e))?;
+    Ok(Some(target.to_string_lossy().into_owned()))
+}
+
+/// Puts a symbolic link in place of the file at `path`, atomically.
+#[cfg(unix)]
+pub fn make_link(path: &str, target: &str) -> SysResult<()> {
+    let p = Path::new(path);
+    check_path(p.parent().unwrap_or(p))?;
+    let temp = temp_name(p);
+    let result = std::os::unix::fs::symlink(target, &temp).and_then(|()| fs::rename(&temp, p));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(|e| failed(p, e))
 }
 
 pub fn remove(path: &str) -> SysResult<()> {
@@ -170,6 +201,40 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         fs::set_permissions(&file, permissions).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn modes_do_not_depend_on_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(&dir, "resolv.conf");
+        // SAFETY: umask has no preconditions; tests in this crate do not depend on it otherwise.
+        let old = unsafe { libc::umask(0o077) };
+        write(&file, b"one").unwrap();
+        let fresh = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        write(&file, b"two").unwrap();
+        let kept = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        unsafe { libc::umask(old) };
+        assert_eq!(fresh, 0o644);
+        assert_eq!(kept, 0o640);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_read_and_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(&dir, "resolv.conf");
+        assert_eq!(read_link(&file).unwrap(), None);
+        write(&file, b"ours").unwrap();
+        assert_eq!(read_link(&file).unwrap(), None);
+        make_link(&file, "../run/stub.conf").unwrap();
+        assert_eq!(
+            read_link(&file).unwrap().as_deref(),
+            Some("../run/stub.conf")
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

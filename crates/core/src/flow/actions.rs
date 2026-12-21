@@ -991,6 +991,7 @@ mod tests {
                 path: "/etc/resolv.conf".into(),
                 before: None,
                 written_sha256: ledger::sha256_hex(b"ours"),
+                before_link: None,
             },
             pending: false,
         });

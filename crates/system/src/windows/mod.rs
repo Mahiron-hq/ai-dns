@@ -384,6 +384,16 @@ impl Platform for WindowsPlatform {
         files::remove(path)
     }
 
+    fn read_link(&self, _: &str) -> SysResult<Option<String>> {
+        Ok(None)
+    }
+
+    fn make_link(&self, path: &str, _: &str) -> SysResult<()> {
+        Err(SysError::Failed(format!(
+            "{path}: links are not made on Windows"
+        )))
+    }
+
     fn hosts_path(&self) -> String {
         self.system_root
             .join("System32\\drivers\\etc\\hosts")

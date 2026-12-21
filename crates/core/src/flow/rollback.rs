@@ -210,17 +210,34 @@ fn undo_one(
             path,
             before,
             written_sha256,
+            before_link,
         } => {
             let before_bytes = before.as_deref().and_then(ledger::decode_bytes);
-            let current = p.read_file(path)?;
-            let decision =
-                ledger::undo_file(written_sha256, before_bytes.as_deref(), current.as_deref());
+            let decision = match p.read_link(path)? {
+                Some(link) if Some(&link) == before_link.as_ref() => Undo::Nothing,
+                Some(_) => Undo::ChangedSince,
+                None => {
+                    let current = p.read_file(path)?;
+                    match (current.as_deref(), before_link) {
+                        (Some(c), Some(_)) if ledger::sha256_hex(c) == *written_sha256 => {
+                            Undo::Revert
+                        }
+                        (_, Some(_)) => Undo::ChangedSince,
+                        _ => ledger::undo_file(
+                            written_sha256,
+                            before_bytes.as_deref(),
+                            current.as_deref(),
+                        ),
+                    }
+                }
+            };
             match decision {
                 Undo::Revert => {
                     if !dry_run {
-                        match &before_bytes {
-                            Some(b) => p.write_file(path, b)?,
-                            None => p.remove_file(path)?,
+                        match (&before_bytes, before_link) {
+                            (_, Some(target)) => p.make_link(path, target)?,
+                            (Some(b), None) => p.write_file(path, b)?,
+                            (None, None) => p.remove_file(path)?,
                         }
                     }
                     summary.resolver_touched |=
@@ -423,6 +440,7 @@ mod tests {
                 path: "/etc/resolved.conf".into(),
                 before: None,
                 written_sha256: sha256_hex(b"ours"),
+                before_link: None,
             },
         ];
         for r in records {
@@ -507,6 +525,7 @@ mod tests {
             path: path.into(),
             before: Some(ledger::encode_bytes(b"old")),
             written_sha256: sha256_hex(b"ours"),
+            before_link: None,
         });
         l.begin(Change::HostsMarked);
         let summary = deps_with(&p, &TestNet::default(), |d| {
@@ -527,6 +546,7 @@ mod tests {
             path: path.into(),
             before: None,
             written_sha256: sha256_hex(b"edited"),
+            before_link: None,
         });
         l.begin(Change::HostsMarked);
         p.state.borrow_mut().files.remove("hosts");
@@ -539,6 +559,7 @@ mod tests {
             path: path.into(),
             before: None,
             written_sha256: "other".into(),
+            before_link: None,
         });
         p.state
             .borrow_mut()
@@ -548,6 +569,43 @@ mod tests {
             rollback(d, &mut l, &everything, false, false)
         });
         assert_eq!(changed.changed_since, 1);
+    }
+
+    #[test]
+    fn a_link_is_restored_only_over_our_file() {
+        let p = FakePlatform::linux(State::default());
+        let path = "/etc/resolv.conf";
+        let record = || Change::File {
+            path: path.into(),
+            before: None,
+            written_sha256: sha256_hex(b"ours"),
+            before_link: Some("stub".into()),
+        };
+        let run = |l: &mut Ledger| {
+            deps_with(&p, &TestNet::default(), |d| {
+                rollback(d, l, &everything, false, false)
+            })
+        };
+        for (link, file, changed) in [
+            (Some("stub"), None, 0),
+            (Some("other"), None, 1),
+            (None, Some(&b"someone else's"[..]), 1),
+            (None, None, 1),
+        ] {
+            let mut state = p.state.borrow_mut();
+            state.links.clear();
+            state.files.clear();
+            if let Some(link) = link {
+                state.links.insert(path.into(), link.into());
+            }
+            if let Some(file) = file {
+                state.files.insert(path.into(), file.to_vec());
+            }
+            drop(state);
+            let mut l = Ledger::new("PC", "now");
+            l.begin(record());
+            assert_eq!(run(&mut l).changed_since, changed, "{link:?} {file:?}");
+        }
     }
 
     #[test]

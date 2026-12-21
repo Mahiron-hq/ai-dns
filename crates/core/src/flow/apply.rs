@@ -420,21 +420,40 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
         } else {
             resolv_conf(&servers)
         };
-        let before = run.deps.platform.read_file(&path).ok().flatten();
-        let change = Change::File {
-            path: path.clone(),
-            before: before.as_deref().map(encode_bytes),
-            written_sha256: sha256_hex(&content),
-        };
-        let written = content.clone();
-        let target_path = path.clone();
-        if run.change(change, format!("write {path}"), move |d| {
-            d.platform.write_file(&target_path, &written)?;
-            d.platform.reload_resolver()
-        }) {
-            run.deps.ok("Apply.Resolver", &[path, list(&servers)]);
-        } else {
-            critical = true;
+        // What was there must be known for the rollback; a file that cannot be read is not replaced.
+        let platform = run.deps.platform;
+        let before = platform.read_link(&path).and_then(|link| match link {
+            Some(target) => Ok((None, Some(target))),
+            None => platform.read_file(&path).map(|b| (b, None)),
+        });
+        match before {
+            Err(e) => {
+                run.deps
+                    .fail("Apply.ResolverUnreadable", &[path.clone(), e.to_string()]);
+                critical = true;
+            }
+            Ok((before, before_link)) => {
+                if let Some(target) = &before_link {
+                    run.deps
+                        .note("Apply.ResolverLink", &[path.clone(), target.clone()]);
+                }
+                let change = Change::File {
+                    path: path.clone(),
+                    before: before.as_deref().map(encode_bytes),
+                    written_sha256: sha256_hex(&content),
+                    before_link,
+                };
+                let written = content.clone();
+                let target_path = path.clone();
+                if run.change(change, format!("write {path}"), move |d| {
+                    d.platform.write_file(&target_path, &written)?;
+                    d.platform.reload_resolver()
+                }) {
+                    run.deps.ok("Apply.Resolver", &[path, list(&servers)]);
+                } else {
+                    critical = true;
+                }
+            }
         }
     }
 
@@ -548,6 +567,7 @@ pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool)
                     path: path.clone(),
                     before: before.as_deref().map(encode_bytes),
                     written_sha256: sha256_hex(LINUX_POLICY),
+                    before_link: None,
                 };
                 let p = path.clone();
                 run.change(change, format!("write {path}"), move |d| {
@@ -1100,5 +1120,55 @@ mod tests {
         let mut answers = Answers(HostsChoice::Keep, true);
         assert_eq!(answers.required_failure(&[]), RequiredChoice::Exit);
         assert!(!answers.damaged_ledger("x") && !answers.cancelled());
+    }
+    #[test]
+    fn a_linked_resolv_conf_comes_back_as_the_link() {
+        let net = crate::flow::search::tests::world().1;
+        let mut linux = FakePlatform::linux(State {
+            adapters: vec![crate::flow::search::tests::wifi()],
+            ..State::default()
+        });
+        linux.caps.kind = crate::platform::PlatformKind::LinuxResolvConf;
+        linux.caps.split = false;
+        let path = crate::platform::Platform::resolver_config_path(&linux);
+        let stub = "../run/systemd/resolve/stub-resolv.conf".to_string();
+        linux
+            .state
+            .borrow_mut()
+            .links
+            .insert(path.clone(), stub.clone());
+        let found = find(&linux, &net, &Settings::default());
+        let mut ledger = Ledger::new("PC", "now");
+        assert_eq!(
+            deps_with(&linux, &net, |d| apply(d, &found, &mut ledger, false)),
+            Applied2::Done { problems: 0 }
+        );
+        assert!(linux.state.borrow().files.contains_key(&path));
+        assert!(!linux.state.borrow().links.contains_key(&path));
+        let summary = deps_with(&linux, &net, |d| {
+            crate::flow::rollback::rollback(d, &mut ledger, &|_| true, false, false)
+        });
+        assert!(summary.clean());
+        let state = linux.state.borrow();
+        assert_eq!(state.links.get(&path), Some(&stub));
+        assert!(!state.files.contains_key(&path));
+    }
+
+    #[test]
+    fn an_unreadable_resolv_conf_is_not_replaced() {
+        let net = crate::flow::search::tests::world().1;
+        let mut linux = FakePlatform::linux(State {
+            adapters: vec![crate::flow::search::tests::wifi()],
+            ..State::default()
+        });
+        linux.caps.kind = crate::platform::PlatformKind::LinuxResolvConf;
+        linux.caps.split = false;
+        let found = find(&linux, &net, &Settings::default());
+        linux.state.borrow_mut().failing.push("read_link".into());
+        let path = crate::platform::Platform::resolver_config_path(&linux);
+        let mut ledger = Ledger::new("PC", "now");
+        let result = deps_with(&linux, &net, |d| apply(d, &found, &mut ledger, false));
+        assert!(matches!(result, Applied2::RolledBack(_)));
+        assert!(!linux.state.borrow().files.contains_key(&path));
     }
 }

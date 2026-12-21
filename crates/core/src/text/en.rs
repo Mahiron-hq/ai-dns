@@ -166,6 +166,14 @@ pub const TABLE: &[(&str, &str)] = &[
         "{0}: could not be sent to the smart DNS. The system answered: {1}",
     ),
     ("Apply.Resolver", "{0}: {1}"),
+    (
+        "Apply.ResolverUnreadable",
+        "{0} could not be read, so it is left as it is. The system answered: {1}",
+    ),
+    (
+        "Apply.ResolverLink",
+        "{0} was a link to {1}; the link comes back on rollback. The program that manages it (NetworkManager, resolvconf) may rewrite the file.",
+    ),
     ("Apply.Doh", "DNS-over-HTTPS enabled for {0}."),
     (
         "Apply.DohStrict",

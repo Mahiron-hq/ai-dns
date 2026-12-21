@@ -139,6 +139,10 @@ pub trait Platform {
     /// Replaces a file atomically; refuses links and reparse points.
     fn write_file(&self, path: &str, content: &[u8]) -> SysResult<()>;
     fn remove_file(&self, path: &str) -> SysResult<()>;
+    /// The target of a symbolic link at `path`, or None when it is not a link.
+    fn read_link(&self, path: &str) -> SysResult<Option<String>>;
+    /// Replaces whatever is at `path` with a symbolic link to `target`.
+    fn make_link(&self, path: &str, target: &str) -> SysResult<()>;
     fn hosts_path(&self) -> String;
     /// Where the resolver configuration lives on Linux; empty on Windows.
     fn resolver_config_path(&self) -> String;
@@ -186,6 +190,8 @@ pub mod fake {
         pub policies: BTreeMap<(String, String), RegValue>,
         pub keys: Vec<String>,
         pub files: BTreeMap<String, Vec<u8>>,
+        /// Symbolic links: path -> target.
+        pub links: BTreeMap<String, String>,
         pub processes: Vec<ProcessInfo>,
         pub services: Vec<ServiceInfo>,
         pub routes: Vec<Route>,
@@ -399,7 +405,11 @@ pub mod fake {
         }
         fn read_file(&self, path: &str) -> SysResult<Option<Vec<u8>>> {
             self.call("read_file")?;
-            Ok(self.state.borrow().files.get(path).cloned())
+            let state = self.state.borrow();
+            if state.links.contains_key(path) {
+                return Err(SysError::Failed(format!("{path}: a link or reparse point")));
+            }
+            Ok(state.files.get(path).cloned())
         }
         fn write_file(&self, path: &str, content: &[u8]) -> SysResult<()> {
             self.call("write_file")?;
@@ -412,12 +422,24 @@ pub mod fake {
                 }
                 *left -= 1;
             }
+            state.links.remove(path);
             state.files.insert(path.to_string(), content.to_vec());
             Ok(())
         }
         fn remove_file(&self, path: &str) -> SysResult<()> {
             self.call("remove_file")?;
             self.state.borrow_mut().files.remove(path);
+            Ok(())
+        }
+        fn read_link(&self, path: &str) -> SysResult<Option<String>> {
+            self.call("read_link")?;
+            Ok(self.state.borrow().links.get(path).cloned())
+        }
+        fn make_link(&self, path: &str, target: &str) -> SysResult<()> {
+            self.call("make_link")?;
+            let mut state = self.state.borrow_mut();
+            state.files.remove(path);
+            state.links.insert(path.to_string(), target.to_string());
             Ok(())
         }
         fn hosts_path(&self) -> String {

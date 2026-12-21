@@ -76,6 +76,9 @@ pub enum Change {
         path: String,
         before: Option<String>,
         written_sha256: String,
+        /// The link target when the path was a symbolic link before AI-DNS wrote it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_link: Option<String>,
     },
 }
 
@@ -241,7 +244,11 @@ fn merge_change(old: &Change, new: Change) -> Change {
             created_keys: created_keys.clone(),
         },
         (
-            Change::File { before, .. },
+            Change::File {
+                before,
+                before_link,
+                ..
+            },
             Change::File {
                 path,
                 written_sha256,
@@ -251,6 +258,7 @@ fn merge_change(old: &Change, new: Change) -> Change {
             path,
             before: before.clone(),
             written_sha256,
+            before_link: before_link.clone(),
         },
         (_, new) => new,
     }
@@ -628,6 +636,7 @@ mod tests {
                 path: text(),
                 before: None,
                 written_sha256: text(),
+                before_link: None,
             },
         ];
         for change in all {
@@ -690,14 +699,16 @@ mod tests {
             path: "/etc/x".into(),
             before: None,
             written_sha256: "a".into(),
+            before_link: Some("/run/x".into()),
         });
         l.begin(Change::File {
             path: "/etc/x".into(),
             before: Some("b".into()),
             written_sha256: "c".into(),
+            before_link: None,
         });
         assert!(
-            matches!(&l.records[2].change, Change::File { before: None, written_sha256, .. } if written_sha256 == "c")
+            matches!(&l.records[2].change, Change::File { before: None, written_sha256, before_link: Some(_), .. } if written_sha256 == "c")
         );
         l.begin(Change::Doh {
             address: ip("1.1.1.1"),

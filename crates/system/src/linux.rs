@@ -238,6 +238,12 @@ impl Platform for LinuxPlatform {
     fn remove_file(&self, path: &str) -> SysResult<()> {
         files::remove(path)
     }
+    fn read_link(&self, path: &str) -> SysResult<Option<String>> {
+        files::read_link(path)
+    }
+    fn make_link(&self, path: &str, target: &str) -> SysResult<()> {
+        files::make_link(path, target)
+    }
     fn hosts_path(&self) -> String {
         "/etc/hosts".into()
     }
