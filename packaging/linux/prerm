@@ -1,7 +1,16 @@
 #!/bin/sh
 set -e
 if [ "$1" = "remove" ] || [ "$1" = "purge" ] || [ "$1" = "0" ]; then
-    ai-dns disable --non-interactive || true
+    if ! ai-dns disable --non-interactive; then
+        mkdir -p /var/lib/ai-dns
+        chmod 700 /var/lib/ai-dns
+        cp /usr/bin/ai-dns /var/lib/ai-dns/ai-dns || true
+        echo "" >&2
+        echo "AI-DNS: not every change was rolled back; see the messages above." >&2
+        echo "AI-DNS: the record is kept. To finish the rollback run:" >&2
+        echo "    sudo /var/lib/ai-dns/ai-dns disable" >&2
+        echo "" >&2
+    fi
     systemctl disable --now ai-dns-check.timer 2>/dev/null || true
     rm -f /etc/systemd/system/ai-dns-check.timer /etc/systemd/system/ai-dns-check.service
 fi
