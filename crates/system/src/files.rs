@@ -28,7 +28,7 @@ pub fn is_link(path: &Path) -> bool {
 }
 
 /// Refuses a path whose file or any parent directory is a link.
-fn check_path(path: &Path) -> SysResult<()> {
+pub fn check_path(path: &Path) -> SysResult<()> {
     let mut current = Some(path);
     while let Some(p) = current {
         if is_link(p) {

@@ -96,7 +96,8 @@ impl LinuxPlatform {
 
     pub fn prepare_data_dir(&self) -> SysResult<()> {
         for (dir, mode) in [
-            (self.data_dir(), 0o700),
+            // The window runs as the user and reads the state; the logs stay private.
+            (self.data_dir(), 0o755),
             (PathBuf::from("/etc/ai-dns"), 0o755),
         ] {
             if files::is_link(&dir) {

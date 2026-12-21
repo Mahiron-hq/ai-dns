@@ -62,13 +62,14 @@ license-file = ["../../LICENSE", "0"]
 extended-description = "Finds a working smart DNS for ChatGPT, Claude, Gemini and other AI services, applies it only for their domains through systemd-resolved, checks it and rolls back exactly what it changed."
 section = "net"
 priority = "optional"
-depends = "$auto, policykit-1 | polkitd"
+depends = "$auto, policykit-1 | polkitd, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libegl1"
 recommends = "systemd-resolved"
 maintainer-scripts = "../../packaging/linux"
 assets = [
     ["target/release/ai-dns-cli", "usr/bin/ai-dns", "755"],
     ["target/release/AI-DNS", "usr/bin/ai-dns-gui", "755"],
     ["../../packaging/linux/io.github.mahiron_hq.ai_dns.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/io.github.mahiron_hq.ai_dns.policy", "usr/share/polkit-1/actions/", "644"],
     ["assets/icon-256.png", "usr/share/icons/hicolor/256x256/apps/io.github.mahiron_hq.ai_dns.png", "644"],
     ["../../README.md", "usr/share/doc/ai-dns/README.md", "644"],
     ["../../CHANGELOG.md", "usr/share/doc/ai-dns/CHANGELOG.md", "644"],
@@ -83,7 +84,15 @@ assets = [
     { source = "target/release/ai-dns-cli", dest = "/usr/bin/ai-dns", mode = "755" },
     { source = "target/release/AI-DNS", dest = "/usr/bin/ai-dns-gui", mode = "755" },
     { source = "../../packaging/linux/io.github.mahiron_hq.ai_dns.desktop", dest = "/usr/share/applications/io.github.mahiron_hq.ai_dns.desktop", mode = "644" },
+    { source = "../../packaging/linux/io.github.mahiron_hq.ai_dns.policy", dest = "/usr/share/polkit-1/actions/io.github.mahiron_hq.ai_dns.policy", mode = "644" },
     { source = "assets/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.mahiron_hq.ai_dns.png", mode = "644" },
     { source = "../../README.md", dest = "/usr/share/doc/ai-dns/README.md", mode = "644", doc = true },
     { source = "../../LICENSE", dest = "/usr/share/licenses/ai-dns/LICENSE", mode = "644", doc = true },
 ]
+
+[package.metadata.generate-rpm.requires]
+polkit = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libEGL.so.1()(64bit)" = "*"

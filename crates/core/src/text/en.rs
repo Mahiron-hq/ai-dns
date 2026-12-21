@@ -445,6 +445,14 @@ pub const TABLE: &[(&str, &str)] = &[
         "Administrator rights are needed: run the command line as administrator (or with sudo).",
     ),
     ("Run.DataDir", "The data folder cannot be prepared: {0}"),
+    (
+        "Run.Elevate",
+        "Administrator rights could not be requested: {0}",
+    ),
+    (
+        "Run.ElevateDeclined",
+        "Administrator rights were not given, so nothing was changed.",
+    ),
     ("Run.Network", "The network part could not start: {0}"),
     (
         "Run.NetworkLimited",

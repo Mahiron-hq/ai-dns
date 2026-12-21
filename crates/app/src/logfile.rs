@@ -68,12 +68,7 @@ impl LogFile {
         lang: Lang,
         trace: bool,
     ) -> std::io::Result<LogFile> {
-        if aidns_system::files::is_link(dir) {
-            return Err(std::io::Error::other(format!(
-                "{} is a link",
-                dir.display()
-            )));
-        }
+        aidns_system::files::check_path(dir).map_err(|e| std::io::Error::other(e.to_string()))?;
         fs::create_dir_all(dir)?;
         let digits: String = stamp.chars().filter(char::is_ascii_digit).collect();
         let (date, time) = digits.split_at(digits.len().min(8));
@@ -82,10 +77,11 @@ impl LogFile {
             &time[..time.len().min(6)],
             std::process::id()
         ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&path)?;
         writeln!(file, "{HEADER} {} {action} {stamp}", crate::config::VERSION)?;
         prune(dir, action, KEEP);
         Ok(LogFile {

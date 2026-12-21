@@ -71,6 +71,12 @@ pub enum Command {
         #[arg(long)]
         output: Option<std::path::PathBuf>,
     },
+    /// An action for the window, with JSON lines on stdin and stdout.
+    #[command(hide = true)]
+    Delegated { action: String, options: String },
+    /// Settings from the window, as a settings.json document on stdin.
+    #[command(hide = true)]
+    SaveSettings,
 }
 
 pub struct ConsoleReporter {
@@ -202,6 +208,8 @@ pub fn main(cli: Cli) -> i32 {
         screen: screen.clone(),
     };
     let now = aidns_system::unix_now();
+    let mut delegated = false;
+    let status_json = matches!(cli.command, Command::Status { json: true });
     let (action, options) = match cli.command {
         Command::Enable {
             test_only,
@@ -252,6 +260,26 @@ pub fn main(cli: Cli) -> i32 {
         Command::Report { output } => {
             return crate::report::write_report(platform.as_ref(), output, lang);
         }
+        Command::Delegated { action, options } => {
+            let parsed = crate::delegate::parse_action(&action)
+                .zip(serde_json::from_str::<Options>(&options).ok());
+            let Some((action, options)) = parsed else {
+                eprintln!("unknown action {action} {options}");
+                return Outcome::Failure as i32;
+            };
+            delegated = true;
+            (action, options)
+        }
+        Command::SaveSettings => return save_settings(platform.as_ref(), &mut state, lang),
+    };
+    let mut json_reporter = crate::delegate::JsonReporter;
+    let mut json_interaction;
+    let (reporter, interaction): (&mut dyn Reporter, &mut dyn Interaction) = if delegated {
+        json_interaction =
+            crate::delegate::JsonInteraction::new(std::io::BufReader::new(std::io::stdin()));
+        (&mut json_reporter, &mut json_interaction)
+    } else {
+        (&mut reporter, &mut interaction)
     };
     if action.changes_system(&options) && !crate::elevate::is_elevated() {
         reporter.event(Event {
@@ -272,7 +300,7 @@ pub fn main(cli: Cli) -> i32 {
         });
         return Outcome::Failure as i32;
     }
-    let Some(network) = network(action, &mut reporter) else {
+    let Some(network) = network(action, reporter) else {
         return Outcome::Failure as i32;
     };
     let context = runner::Context {
@@ -281,16 +309,22 @@ pub fn main(cli: Cli) -> i32 {
         lang,
         schedule: &crate::schedule::apply,
     };
-    let result = runner::run(
-        action,
-        options,
-        &context,
-        &mut reporter,
-        &mut interaction,
-        &mut state,
-    );
+    let result = runner::run(action, options, &context, reporter, interaction, &mut state);
     screen.freeze();
-    if let (Command::Status { json: true }, Some(status)) = (&cli.command, &result.status) {
+    if delegated {
+        crate::delegate::write_line(
+            &mut std::io::stdout().lock(),
+            &crate::delegate::Line::Done {
+                outcome: result.outcome,
+                status: result.status.clone().map(Box::new),
+                log: result
+                    .log
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+            },
+        );
+    }
+    if let (true, Some(status)) = (status_json, &result.status) {
         let _ = writeln!(
             anstream::stdout(),
             "{}",
@@ -321,6 +355,35 @@ pub fn network(action: Action, reporter: &mut dyn Reporter) -> Option<aidns_prob
         Err(e) => {
             fail("Run.Network", Level::Fail, e.to_string());
             None
+        }
+    }
+}
+
+/// Saves settings the window sent; the scheduled check follows them.
+fn save_settings(
+    platform: &dyn aidns_core::platform::Platform,
+    state: &mut aidns_core::flow::SettingsState,
+    lang: Lang,
+) -> i32 {
+    let mut document = Vec::new();
+    let result = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut document)
+        .map_err(|e| e.to_string())
+        .and_then(|_| aidns_core::settings::parse(&document).map_err(|e| e.to_string()))
+        .and_then(|loaded| {
+            if !crate::elevate::is_elevated() {
+                return Err(text::get(lang, "Run.NotElevated"));
+            }
+            prepare(platform)?;
+            state.settings = loaded.settings;
+            aidns_core::flow::save_settings(platform, state, true).map_err(|e| e.to_string())?;
+            let on = crate::schedule::is_on(platform);
+            crate::schedule::apply(crate::schedule::wanted(&state.settings, on), lang)
+        });
+    match result {
+        Ok(()) => Outcome::Success as i32,
+        Err(e) => {
+            eprintln!("{e}");
+            Outcome::Failure as i32
         }
     }
 }

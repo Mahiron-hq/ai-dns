@@ -49,6 +49,12 @@ impl Store for SystemStore {
     }
 
     fn save(&self, state: &mut SettingsState) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if crate::delegate::needed() {
+            crate::delegate::save_settings(&state.settings)?;
+            state.damage = None;
+            return Ok(());
+        }
         let platform = aidns_system::current();
         crate::console::prepare(platform.as_ref())?;
         save_settings(platform.as_ref(), state, true).map_err(|e| e.to_string())?;

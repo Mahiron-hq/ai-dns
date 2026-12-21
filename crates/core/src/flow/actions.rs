@@ -20,7 +20,8 @@ use crate::plan;
 use crate::platform::MARK;
 use crate::services::{Mode, Service};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Options {
     /// Rank the resolvers and stop: nothing is written.
     pub test_only: bool,

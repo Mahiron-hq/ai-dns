@@ -14,7 +14,8 @@ use aidns_core::text::Lang;
 use crate::runner::{self, Action, Context};
 
 /// A question the window must answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Question {
     Required(Vec<String>),
     Hosts(Vec<String>),
@@ -22,7 +23,8 @@ pub enum Question {
     DamagedLedger(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Answer {
     First,
     Second,
@@ -60,22 +62,30 @@ impl ChannelInteraction {
     }
 }
 
+pub fn required_choice(answer: Option<Answer>) -> RequiredChoice {
+    match answer {
+        Some(Answer::First) => RequiredChoice::Remove,
+        Some(Answer::Second) => RequiredChoice::Optional,
+        _ => RequiredChoice::Exit,
+    }
+}
+
+pub fn hosts_choice(answer: Option<Answer>) -> HostsChoice {
+    match answer {
+        Some(Answer::First) => HostsChoice::Disable,
+        _ => HostsChoice::Keep,
+    }
+}
+
 impl Interaction for ChannelInteraction {
     fn required_failure(&mut self, missing: &[String]) -> RequiredChoice {
-        match self.ask(Question::Required(missing.to_vec())) {
-            Some(Answer::First) => RequiredChoice::Remove,
-            Some(Answer::Second) => RequiredChoice::Optional,
-            _ => RequiredChoice::Exit,
-        }
+        required_choice(self.ask(Question::Required(missing.to_vec())))
     }
 
     fn hosts_entries(&mut self, entries: &[Entry]) -> HostsChoice {
-        match self.ask(Question::Hosts(
+        hosts_choice(self.ask(Question::Hosts(
             entries.iter().map(|e| e.text.trim().to_string()).collect(),
-        )) {
-            Some(Answer::First) => HostsChoice::Disable,
-            _ => HostsChoice::Keep,
-        }
+        )))
     }
 
     fn confirm_changes(&mut self, summary: &[String]) -> bool {
@@ -104,6 +114,16 @@ pub fn start(action: Action, options: Options, lang: Lang, repaint: Box<dyn Fn()
     let stop_for_run = stop.clone();
     let stop_for_network = stop.clone();
     thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        if crate::delegate::needed() && action.changes_system(&options) {
+            let code = match lang {
+                Lang::En => "en",
+                Lang::Ru => "ru",
+            };
+            crate::delegate::run(action, &options, code, &sender, stop_for_run);
+            repaint();
+            return;
+        }
         let platform = aidns_system::current();
         let mut reporter = ChannelReporter(sender.clone());
         let mut interaction = ChannelInteraction {

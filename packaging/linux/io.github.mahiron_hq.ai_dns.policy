@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>AI-DNS</vendor>
+  <vendor_url>https://github.com/Mahiron-hq/ai-dns</vendor_url>
+  <icon_name>io.github.mahiron_hq.ai_dns</icon_name>
+  <action id="io.github.mahiron_hq.ai_dns.change">
+    <description>Change the DNS settings for AI services</description>
+    <description xml:lang="ru">Изменение настроек DNS для ИИ-сервисов</description>
+    <message>AI-DNS needs administrator rights to change the DNS settings.</message>
+    <message xml:lang="ru">AI-DNS нужны права администратора, чтобы изменить настройки DNS.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/ai-dns</annotate>
+  </action>
+</policyconfig>

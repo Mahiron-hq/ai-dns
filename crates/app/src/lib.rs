@@ -3,6 +3,7 @@
 pub mod autostart;
 pub mod config;
 pub mod console;
+pub mod delegate;
 pub mod elevate;
 pub mod gui;
 pub mod instance;
