@@ -97,6 +97,7 @@ Source: "{#SourceDir}\ai-dns-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\ai-dns-cli.exe"; DestDir: "{app}\bin"; DestName: "ai-dns.exe"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 

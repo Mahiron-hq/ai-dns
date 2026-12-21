@@ -66,8 +66,67 @@ pub const LIGHT: Palette = Palette {
     off: rgb(0x5F6776),
 };
 
+const BLEND: &str = "theme-blend";
+
 pub fn palette(ui: &egui::Ui) -> Palette {
-    if ui.visuals().dark_mode { DARK } else { LIGHT }
+    palette_of(ui.ctx())
+}
+
+/// The colours in use, halfway between the two themes while the system switches them.
+pub fn palette_of(ctx: &egui::Context) -> Palette {
+    if let Some(p) = ctx.data(|d| d.get_temp::<Palette>(egui::Id::unique(BLEND))) {
+        return p;
+    }
+    if ctx.global_style().visuals.dark_mode {
+        DARK
+    } else {
+        LIGHT
+    }
+}
+
+fn mix(a: Palette, b: Palette, t: f32) -> Palette {
+    let m = |x: Color32, y: Color32| x.lerp_to_gamma(y, t);
+    Palette {
+        dark: b.dark,
+        background: m(a.background, b.background),
+        surface: m(a.surface, b.surface),
+        raised: m(a.raised, b.raised),
+        hover: m(a.hover, b.hover),
+        border: m(a.border, b.border),
+        control: m(a.control, b.control),
+        text: m(a.text, b.text),
+        muted: m(a.muted, b.muted),
+        accent: m(a.accent, b.accent),
+        accent_fill: m(a.accent_fill, b.accent_fill),
+        ok: m(a.ok, b.ok),
+        warn: m(a.warn, b.warn),
+        bad: m(a.bad, b.bad),
+        off: m(a.off, b.off),
+    }
+}
+
+/// Blends the colours over when the system turns from light to dark or back.
+pub fn follow(ctx: &egui::Context) {
+    let theme = ctx.theme();
+    let target = f32::from(u8::from(theme == Theme::Dark));
+    let id = egui::Id::unique(BLEND);
+    let t = super::motion::spring(ctx, id.with("share"), target, super::motion::SMOOTH);
+    let blending = ctx.data(|d| d.get_temp::<Palette>(id)).is_some();
+    if t == target {
+        if blending {
+            ctx.data_mut(|d| d.remove::<Palette>(id));
+            ctx.set_visuals_of(Theme::Dark, visuals(DARK));
+            ctx.set_visuals_of(Theme::Light, visuals(LIGHT));
+        }
+        return;
+    }
+    let p = if theme == Theme::Dark {
+        mix(LIGHT, DARK, t)
+    } else {
+        mix(DARK, LIGHT, 1.0 - t)
+    };
+    ctx.data_mut(|d| d.insert_temp(id, p));
+    ctx.set_visuals_of(theme, visuals(p));
 }
 
 const SEMIBOLD: &str = "semibold";
@@ -166,6 +225,7 @@ pub fn apply_style(ctx: &egui::Context) {
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
         style.spacing.interact_size.y = 32.0;
         style.interaction.selectable_labels = false;
+        style.animation_time = 0.2;
     });
 }
 

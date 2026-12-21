@@ -2,7 +2,7 @@
 
 use aidns_core::flow::actions::Options;
 use aidns_core::flow::status::{ServiceStatus, Status};
-use aidns_core::flow::{Event, Level, Outcome};
+use aidns_core::flow::{Level, Outcome};
 use aidns_core::services::Mode;
 use aidns_core::text;
 use eframe::egui::{self, Align, Layout, RichText, Sense, pos2, vec2};
@@ -10,8 +10,18 @@ use eframe::egui::{self, Align, Layout, RichText, Sense, pos2, vec2};
 use super::App;
 use super::motion;
 use super::theme::{palette, strong};
+use super::toast;
 use super::widgets::{self, Tone};
 use crate::runner::Action;
+
+/// The progress part of the main card.
+#[derive(Clone, PartialEq)]
+struct Progress {
+    fraction: f32,
+    step: Option<String>,
+    stop: String,
+    can_stop: bool,
+}
 
 /// What the large card at the top says.
 struct Headline {
@@ -152,14 +162,9 @@ impl App {
         let busy = self.job.is_some();
 
         let masthead = self.masthead();
-        widgets::card(ui, |ui| {
-            self.state_card(ui, &masthead);
-            ui.add_space(8.0);
-            if busy {
-                self.progress(ui);
-                return;
-            }
-            // One main button: what most people came here to do.
+        let progress = self.progress_view();
+        // One main button: what most people came here to do.
+        let main = (!busy).then(|| {
             let (label, hint, action, filled) = if legacy {
                 (
                     "Gui.Button.DisableLegacy",
@@ -184,55 +189,84 @@ impl App {
             } else {
                 ("Gui.Button.Enable", "Gui.Hint.Enable", Action::Enable, true)
             };
-            let label = self.t(label);
-            let response = if filled {
-                widgets::primary(ui, &label)
-            } else {
-                widgets::secondary(ui, &label)
-            };
-            if response.clicked() {
+            (self.t(label), self.t(hint), action, filled)
+        });
+        let mut stop = false;
+        widgets::card(ui, |ui| {
+            self.state_card(ui, &masthead);
+            ui.add_space(8.0);
+            // The button and the progress blend into each other as a run starts and ends.
+            let id = ui.scope_id().with("progress");
+            stop = motion::lingering(ui, id, progress, |ui, p| {
+                widgets::progress_bar(ui, "run", p.fraction, true);
+                if let Some(step) = &p.step {
+                    widgets::muted(ui, step);
+                }
+                ui.add_enabled_ui(p.can_stop, |ui| widgets::secondary(ui, &p.stop).clicked())
+                    .inner
+            })
+            .unwrap_or(false);
+            let id = ui.scope_id().with("main");
+            if let Some(Some(action)) =
+                motion::lingering(ui, id, main, |ui, (label, hint, action, filled)| {
+                    let response = if *filled {
+                        widgets::primary(ui, label)
+                    } else {
+                        widgets::secondary(ui, label)
+                    };
+                    widgets::muted(ui, hint);
+                    response.clicked().then_some(*action)
+                })
+            {
                 chosen = Some(action);
             }
-            widgets::muted(ui, &self.t(hint));
         });
-
-        self.notices(ui);
-        if let Some(name) = &self.vpn {
-            let line = text::format(self.lang, "Env.Tunnel", std::slice::from_ref(name));
-            widgets::callout(ui, "vpn", Tone::Warn, |ui| {
-                ui.add(egui::Label::new(line).wrap());
-            });
+        if stop && let Some(job) = &self.job {
+            job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.stopping = true;
         }
-        if !busy {
-            motion::appearing(ui, ui.scope_id().with("services"), |ui| {
-                self.services_card(ui)
-            });
+
+        let refused = (self.close_refused && busy).then(|| self.t("Gui.Close.Busy"));
+        widgets::callout(ui, "close", Tone::Warn, refused);
+        let vpn = self
+            .vpn
+            .as_ref()
+            .map(|name| text::format(self.lang, "Env.Tunnel", std::slice::from_ref(name)));
+        widgets::callout(ui, "vpn", Tone::Warn, vpn);
+        let id = ui.scope_id().with("services");
+        let has_services = (!busy && self.status.is_some()).then_some(());
+        motion::lingering(ui, id, has_services, |ui, ()| self.services_card(ui));
+        let id = ui.scope_id().with("actions");
+        let idle = (!busy).then_some(());
+        if let Some(Some(action)) = motion::lingering(ui, id, idle, |ui, ()| {
+            let mut picked = None;
             ui.add_space(4.0);
-            motion::appearing(ui, ui.scope_id().with("actions"), |ui| {
-                widgets::card(ui, |ui| {
-                    if leftovers || legacy {
-                        let title = self.t("Gui.Button.Enable");
-                        let hint = self.t("Gui.Hint.Enable");
-                        if widgets::action_row(ui, &title, Some(&hint)).clicked() {
-                            chosen = Some(Action::Enable);
-                        }
-                        widgets::divider(ui);
-                    }
-                    if enabled {
-                        let title = self.t("Gui.Button.Update");
-                        let hint = self.t("Gui.Hint.Update");
-                        if widgets::action_row(ui, &title, Some(&hint)).clicked() {
-                            chosen = Some(Action::Update);
-                        }
-                        widgets::divider(ui);
-                    }
-                    let title = self.t("Gui.Button.Check");
-                    let hint = self.t("Gui.Hint.Check");
+            widgets::card(ui, |ui| {
+                if leftovers || legacy {
+                    let title = self.t("Gui.Button.Enable");
+                    let hint = self.t("Gui.Hint.Enable");
                     if widgets::action_row(ui, &title, Some(&hint)).clicked() {
-                        chosen = Some(Action::Status);
+                        picked = Some(Action::Enable);
                     }
-                })
+                    widgets::divider(ui);
+                }
+                if enabled {
+                    let title = self.t("Gui.Button.Update");
+                    let hint = self.t("Gui.Hint.Update");
+                    if widgets::action_row(ui, &title, Some(&hint)).clicked() {
+                        picked = Some(Action::Update);
+                    }
+                    widgets::divider(ui);
+                }
+                let title = self.t("Gui.Button.Check");
+                let hint = self.t("Gui.Hint.Check");
+                if widgets::action_row(ui, &title, Some(&hint)).clicked() {
+                    picked = Some(Action::Status);
+                }
             });
+            picked
+        }) {
+            chosen = Some(action);
         }
         if let Some(action) = chosen {
             self.start(ctx, action, Options::default());
@@ -270,42 +304,28 @@ impl App {
         });
     }
 
-    fn progress(&mut self, ui: &mut egui::Ui) {
-        let Some(job) = &self.job else { return };
+    /// What the progress part of the card shows while a run goes on.
+    fn progress_view(&self) -> Option<Progress> {
+        let job = self.job.as_ref()?;
         let total = steps_of(job.action);
         let step = self.steps.len().clamp(1, total);
-        // The step in progress counts as half done.
-        widgets::progress_bar(ui, "run", (step as f32 - 0.5) / total as f32, true);
-        if total > 1 {
-            let count = [step.to_string(), total.to_string()];
-            widgets::muted(ui, &text::format(self.lang, "Gui.Guide.Step", &count));
-        }
-        let label = self.t(if self.stopping {
-            "Gui.Button.Stopping"
-        } else {
-            "Gui.Button.Stop"
-        });
-        // Turning off is not interrupted: half of it would be harder to undo than all of it.
-        let can_stop = !self.stopping && job.action != Action::Disable;
-        let clicked = ui
-            .add_enabled_ui(can_stop, |ui| widgets::secondary(ui, &label).clicked())
-            .inner;
-        if clicked {
-            job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.stopping = true;
-        }
+        let count = [step.to_string(), total.to_string()];
+        Some(Progress {
+            // The step in progress counts as half done.
+            fraction: (step as f32 - 0.5) / total as f32,
+            step: (total > 1).then(|| text::format(self.lang, "Gui.Guide.Step", &count)),
+            stop: self.t(if self.stopping {
+                "Gui.Button.Stopping"
+            } else {
+                "Gui.Button.Stop"
+            }),
+            // Turning off is not interrupted: half of it would be harder to undo than all of it.
+            can_stop: !self.stopping && job.action != Action::Disable,
+        })
     }
 
-    /// The result of the last run and what it warned about.
-    fn notices(&self, ui: &mut egui::Ui) {
-        if self.close_refused && self.job.is_some() {
-            widgets::callout(ui, "close", Tone::Warn, |ui| {
-                ui.label(self.t("Gui.Close.Busy"));
-            });
-        }
-        if self.job.is_some() {
-            return;
-        }
+    /// Announces how a run ended, over the window, with what it warned about.
+    pub(super) fn announce(&self, ctx: &egui::Context) {
         let Some(outcome) = self.last_outcome else {
             return;
         };
@@ -318,8 +338,8 @@ impl App {
             Outcome::Failure | Outcome::Interrupted => ("Gui.Outcome.Failure", Tone::Bad),
         };
         let checked_only = self.last_action == Some(Action::Status);
-        // The state of each service has its own card below.
-        let important: Vec<&Event> = self
+        // The state of each service has its own card.
+        let important: Vec<String> = self
             .events
             .iter()
             .filter(|e| {
@@ -330,22 +350,27 @@ impl App {
                     && !e.key.starts_with("Status.")
             })
             .take(3)
+            .map(|e| text::format(self.lang, &e.key, &e.args))
             .collect();
         if checked_only && important.is_empty() {
             return;
         }
         // Without a result to announce, the colour speaks about the warnings themselves.
         let tone = if checked_only { Tone::Warn } else { tone };
-        widgets::callout(ui, "outcome", tone, |ui| {
-            if !checked_only {
-                let font = strong(ui.ctx(), 15.0);
-                ui.label(RichText::new(self.t(key)).font(font));
-            }
-            for e in important {
-                let line = text::format(self.lang, &e.key, &e.args);
-                ui.add(egui::Label::new(RichText::new(line).small()).wrap());
-            }
-        });
+        let mut lines = Vec::new();
+        if !checked_only {
+            lines.push(self.t(key));
+        }
+        lines.extend(important);
+        let notice = toast::Toast::new("outcome", tone, lines.join("\n"));
+        toast::show(
+            ctx,
+            if tone == Tone::Ok {
+                notice
+            } else {
+                notice.sticky()
+            },
+        );
     }
 
     fn services_card(&self, ui: &mut egui::Ui) {
@@ -435,10 +460,7 @@ impl App {
     }
 
     pub(super) fn secret_popup(&mut self, ctx: &egui::Context) {
-        if !self.found {
-            return;
-        }
-        if matches!(self.cat, super::Cat::Unread) {
+        if self.found && matches!(self.cat, super::Cat::Unread) {
             let (sender, receiver) = std::sync::mpsc::channel();
             let repaint = ctx.clone();
             std::thread::spawn(move || {
@@ -476,67 +498,38 @@ impl App {
             super::Cat::Ready(texture) => Some(texture.clone()),
             _ => None,
         };
-        let share = motion::appear(ctx, egui::Id::unique("secret-open"));
-        self.backdrop.paint(ctx, share);
-        let p = if ctx.global_style().visuals.dark_mode {
-            super::theme::DARK
-        } else {
-            super::theme::LIGHT
-        };
-        let frame = egui::Frame::new()
-            .fill(p.surface)
-            .stroke(egui::Stroke::new(1.0_f32, p.border))
-            .corner_radius(12)
-            .inner_margin(16)
-            .shadow(egui::epaint::Shadow {
-                offset: [0, 8],
-                blur: 24,
-                spread: 0,
-                color: egui::Color32::from_black_alpha(70),
-            });
         let text = self.t("Gui.Found");
         let close_label = self.t("Gui.Found.Close");
-        let mut close = false;
-        let response = egui::Modal::new(egui::Id::unique("secret"))
-            .backdrop_color(egui::Color32::from_black_alpha(
-                ((if p.dark { 90.0 } else { 50.0 }) * share) as u8,
-            ))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_max_width((ctx.content_rect().width() - 48.0).min(420.0));
-                ui.multiply_opacity(share);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    if let Some(texture) = &image {
-                        let natural = texture.resolution_vec2();
-                        let height = 160.0;
-                        let width = height * natural.x / natural.y.max(1.0);
-                        ui.add(egui::Image::new((texture.id(), egui::vec2(width, height))));
+        let shown = self.found.then_some((image, text, close_label));
+        let close = self.sheet(ctx, "secret", shown, |ui, (image, text, close_label)| {
+            let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                if let Some(texture) = image {
+                    let natural = texture.resolution_vec2();
+                    let height = 160.0;
+                    let width = height * natural.x / natural.y.max(1.0);
+                    ui.add(egui::Image::new((texture.id(), egui::vec2(width, height))));
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    let font = strong(ui.ctx(), 17.0);
+                    ui.add(egui::Label::new(RichText::new(text).font(font)).wrap());
+                    ui.add_space(10.0);
+                    if widgets::secondary(ui, close_label).clicked() {
+                        close = true;
                     }
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width());
-                        let font = strong(ui.ctx(), 17.0);
-                        ui.add(egui::Label::new(RichText::new(&text).font(font)).wrap());
-                        ui.add_space(10.0);
-                        if widgets::secondary(ui, &close_label).clicked() {
-                            close = true;
-                        }
-                    });
                 });
             });
-        motion::grow_layer(
-            ctx,
-            response.response.layer_id,
-            response.response.rect.center(),
-            share,
-        );
-        if close || response.should_close() {
+            close
+        });
+        if close == Some(true) {
             self.found = false;
         }
     }
 
     fn start_with_windows(&mut self, ui: &mut egui::Ui) {
-        let Some(autostart) = self.autostart else {
+        let Some(autostart) = self.settings.autostart() else {
             return;
         };
         ui.add_space(4.0);
@@ -546,15 +539,9 @@ impl App {
             let title = self.t("Gui.Autostart");
             ui.add_enabled_ui(autostart.allowed || autostart.on, |ui| {
                 if widgets::switch_row(ui, &mut on, &title, Some(&hint)).changed() {
-                    self.autostart_error = self.store.set_autostart(on).err();
-                    self.autostart = self.store.autostart();
+                    self.settings.change_autostart(on);
                 }
             });
-            if let Some(e) = &self.autostart_error {
-                let message =
-                    text::format(self.lang, "Gui.Autostart.Failed", std::slice::from_ref(e));
-                ui.label(RichText::new(message).small().color(palette(ui).bad));
-            }
         });
     }
 
@@ -578,6 +565,7 @@ impl App {
                     ui.add(
                         egui::Label::new(RichText::new(line).small().color(color))
                             .selectable(true)
+                            .selectable(true)
                             .wrap(),
                     );
                 }
@@ -585,6 +573,7 @@ impl App {
                     let line = text::format(self.lang, "Run.Log", std::slice::from_ref(log));
                     ui.add(
                         egui::Label::new(RichText::new(line).small().color(p.muted))
+                            .selectable(true)
                             .selectable(true)
                             .wrap(),
                     );

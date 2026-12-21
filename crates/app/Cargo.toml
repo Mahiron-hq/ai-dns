@@ -28,11 +28,12 @@ clap = { version = "4", features = ["derive"] }
 anstream = "0.6"
 anstyle = "1"
 sys-locale = "0.3"
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit", "clipboard"] }
 image-webp = "0.2"
 notify-rust = "4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
@@ -43,7 +44,7 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphi
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit", "clipboard", "wayland", "x11"] }
 
 [build-dependencies]
 winresource = "0.1"
@@ -74,6 +75,7 @@ assets = [
     ["assets/icon-256.png", "usr/share/icons/hicolor/256x256/apps/io.github.mahiron_hq.ai_dns.png", "644"],
     ["../../README.md", "usr/share/doc/ai-dns/README.md", "644"],
     ["../../CHANGELOG.md", "usr/share/doc/ai-dns/CHANGELOG.md", "644"],
+    ["target/release/THIRD-PARTY-NOTICES.txt", "usr/share/doc/ai-dns/THIRD-PARTY-NOTICES.txt", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -88,6 +90,7 @@ assets = [
     { source = "../../packaging/linux/io.github.mahiron_hq.ai_dns.policy", dest = "/usr/share/polkit-1/actions/io.github.mahiron_hq.ai_dns.policy", mode = "644" },
     { source = "assets/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.mahiron_hq.ai_dns.png", mode = "644" },
     { source = "../../README.md", dest = "/usr/share/doc/ai-dns/README.md", mode = "644", doc = true },
+    { source = "target/release/THIRD-PARTY-NOTICES.txt", dest = "/usr/share/doc/ai-dns/THIRD-PARTY-NOTICES.txt", mode = "644", doc = true },
     { source = "../../LICENSE", dest = "/usr/share/licenses/ai-dns/LICENSE", mode = "644", doc = true },
 ]
 

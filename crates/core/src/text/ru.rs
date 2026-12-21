@@ -701,6 +701,28 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Mode.Preferred", "Желательно"),
     ("Gui.Mode.Off", "Не проверять"),
     ("Gui.Settings.Saved", "Сохранено."),
+    ("Gui.Settings.Other", "Прочее"),
+    ("Gui.Settings.ReportBusy", "Собираю архив…"),
+    ("Gui.Settings.Licenses", "Лицензии сторонних компонентов"),
+    (
+        "Gui.Settings.LicensesHint",
+        "Библиотеки, из которых собран AI-DNS, и их лицензии.",
+    ),
+    (
+        "Gui.Settings.LicensesMissing",
+        "Файл THIRD-PARTY-NOTICES.txt не найден рядом с программой.",
+    ),
+    ("Gui.Settings.Removed", "Удалено: {0}."),
+    ("Gui.Settings.Undo", "Вернуть"),
+    ("Gui.Settings.PinnedHint", "например, comss"),
+    (
+        "Gui.Settings.PinnedInvalid",
+        "Id провайдера: строчные латинские буквы, цифры и дефис.",
+    ),
+    ("Gui.Settings.LogDirHint", "по умолчанию"),
+    ("Gui.Settings.LogDirInvalid", "Укажите полный путь к папке."),
+    ("Gui.Settings.ImportPlaceholder", "папка AI-DNS 1.x"),
+    ("Gui.Settings.Browse", "Обзор…"),
     ("Gui.Settings.Back", "‹ Назад"),
     ("Gui.Settings.Advanced", "Дополнительно"),
     (

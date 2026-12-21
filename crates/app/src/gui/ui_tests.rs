@@ -177,6 +177,7 @@ fn five_taps_on_the_version_show_a_message() {
     settle(&mut h);
     assert!(has(&h, &en("Gui.Found")));
     click(&mut h, "Gui.Found.Close");
+    settle(&mut h);
     assert!(!has(&h, &en("Gui.Found")));
 }
 

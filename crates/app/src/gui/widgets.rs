@@ -184,18 +184,41 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, description: Option<&
     });
     let p = palette(ui);
     let track = Rect::from_center_size(place.center(), SWITCH);
-    let how_on = motion::spring(ui.ctx(), response.id, f32::from(*on), SMOOTH);
+    let ctx = ui.ctx().clone();
+    let target = f32::from(u8::from(*on));
+    let (at, speed) = motion::drive(&ctx, response.id, target, target, SMOOTH, 0.62);
+    let held = response.is_pointer_button_down_on() && enabled;
+    let press = motion::spring(
+        &ctx,
+        response.id.with("press"),
+        f32::from(u8::from(held)),
+        PRESS,
+    );
     let radius = SWITCH.y / 2.0;
-    let fill = p.off.lerp_to_gamma(p.accent_fill, how_on.clamp(0.0, 1.0));
+    let fill = p.off.lerp_to_gamma(p.accent_fill, at.clamp(0.0, 1.0));
     ui.painter()
         .rect(track, radius, fill, Stroke::NONE, StrokeKind::Outside);
-    let knob = pos2(
-        egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
-        track.center().y,
-    );
+    let knob = ball(track, radius - 3.0, at, speed, press);
     ui.painter()
-        .circle_filled(knob, radius - 3.0, Color32::WHITE);
+        .rect_filled(knob, knob.height().min(knob.width()) / 2.0, Color32::WHITE);
     response
+}
+
+/// The knob of a switch as a soft ball: it swells while held, stretches along the way when it
+/// moves fast and squashes against the end it runs into, then rounds out again.
+fn ball(track: Rect, radius: f32, at: f32, speed: f32, press: f32) -> Rect {
+    let inset = track.height() / 2.0 - radius;
+    let travel = (track.left() + inset + radius)..=(track.right() - inset - radius);
+    let past = if at > 1.0 { at - 1.0 } else { (-at).max(0.0) };
+    let stretch = (speed.abs() * 0.05).min(0.35);
+    let squash = (past * 3.0).min(0.35);
+    let width = 2.0 * radius * (1.0 + stretch - squash) + 6.0 * press;
+    let height = 2.0 * radius * (1.0 - 0.25 * stretch + 0.4 * squash);
+    let height = height.min(track.height() - 2.0);
+    let centre = egui::lerp(travel, at.clamp(0.0, 1.0));
+    let half = width / 2.0;
+    let centre = centre.clamp(track.left() + inset + half, track.right() - inset - half);
+    Rect::from_center_size(pos2(centre, track.center().y), vec2(width, height))
 }
 
 /// A row that leads somewhere or starts something.
@@ -257,7 +280,12 @@ pub fn action_row_help(
     let mark = ui.interact(area, response.id.with("help"), Sense::click());
     let enabled = ui.is_enabled();
     mark.widget_info(|| WidgetInfo::labeled(egui::Role::Label, enabled, help));
-    let hover = motion::spring(ui.ctx(), mark.id, f32::from(mark.hovered()), QUICK);
+    let hover = motion::spring(
+        ui.ctx(),
+        mark.id,
+        f32::from(u8::from(mark.hovered())),
+        QUICK,
+    );
     let color = p.muted.lerp_to_gamma(p.accent, hover);
     ui.painter()
         .circle_stroke(centre, 9.0, Stroke::new(1.4_f32, color));
@@ -268,8 +296,104 @@ pub fn action_row_help(
         egui::FontId::proportional(12.0),
         color,
     );
-    mark.on_hover_text(help);
+    explain(ui, &mark, help);
     response
+}
+
+#[derive(Clone, Copy, Default)]
+struct Hint {
+    /// When the pointer came onto the mark; it may move around inside.
+    since: Option<f64>,
+    /// When the pointer last was on the mark or on the hint.
+    last: f64,
+    open: bool,
+}
+
+/// A hint by a mark: it opens 0.45 s after the pointer comes onto the mark, however the pointer
+/// moves there, stays while the pointer is on the mark or on the hint itself, so it can be read
+/// and copied, and fades out shortly after the pointer leaves both.
+fn explain(ui: &Ui, mark: &Response, text: &str) {
+    const DELAY: f64 = 0.45;
+    const GRACE: f64 = 0.3;
+    let ctx = ui.ctx().clone();
+    let id = mark.id.with("hint");
+    let now = ctx.input(|i| i.time);
+    let mut hint: Hint = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    let pointer = ctx.pointer_hover_pos();
+    let on_mark = pointer.is_some_and(|at| mark.rect.expand(2.0).contains(at));
+    let shown_rect: Option<Rect> = ctx.data(|d| d.get_temp(id.with("rect")));
+    let on_hint = hint.open
+        && pointer.is_some_and(|at| shown_rect.is_some_and(|r| r.expand(6.0).contains(at)));
+    if on_mark || mark.has_focus() {
+        hint.since.get_or_insert(now);
+    } else if !on_hint {
+        hint.since = None;
+    }
+    if on_mark || on_hint || mark.has_focus() {
+        hint.last = now;
+    }
+    if hint.since.is_some_and(|s| now - s >= DELAY) {
+        hint.open = true;
+    }
+    if hint.open && now - hint.last > GRACE {
+        hint.open = false;
+    }
+    if let Some(since) = hint.since
+        && !hint.open
+    {
+        let wait = (DELAY - (now - since)).max(0.0);
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+    }
+    if hint.open {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let share = motion::spring(&ctx, id.with("fade"), f32::from(u8::from(hint.open)), QUICK);
+    ctx.data_mut(|d| d.insert_temp(id, hint));
+    if share <= 0.0 {
+        return;
+    }
+    let p = palette(ui);
+    let width = 300.0_f32.min(ctx.content_rect().width() - 24.0);
+    // Below the mark, or above it when there is no room below.
+    let height = shown_rect.map_or(60.0, |r| r.height());
+    let screen = ctx.content_rect();
+    let lift = 6.0 * (1.0 - share);
+    let top = if mark.rect.bottom() + 6.0 + height > screen.bottom() - 8.0 {
+        mark.rect.top() - 6.0 - height - lift
+    } else {
+        mark.rect.bottom() + 6.0 + lift
+    };
+    let below = pos2(
+        (mark.rect.center().x - width / 2.0)
+            .clamp(screen.left() + 12.0, screen.right() - width - 12.0),
+        top,
+    );
+    let shown = egui::Area::new(id.with("area"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(below)
+        .show(&ctx, |ui| {
+            ui.multiply_opacity(share);
+            Frame::new()
+                .fill(p.surface)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(8)
+                .inner_margin(10)
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 4],
+                    blur: 14,
+                    spread: 0,
+                    color: Color32::from_black_alpha(50),
+                })
+                .show(ui, |ui| {
+                    ui.set_max_width(width - 20.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(text).small())
+                            .selectable(true)
+                            .wrap(),
+                    );
+                });
+        });
+    ctx.data_mut(|d| d.insert_temp(id.with("rect"), shown.response.rect));
 }
 
 /// A setting with its control on the right.
@@ -332,11 +456,25 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
         if places.is_empty() {
             return;
         }
-        let at = motion::spring(ui.ctx(), id, chosen as f32, SMOOTH)
-            .clamp(0.0, (places.len() - 1) as f32);
+        // The mark moves like the knob of a switch: it stretches on the way and squashes a
+        // little at the end before it settles.
+        let last = (places.len() - 1) as f32;
+        let goal = chosen as f32;
+        let (raw, speed) = motion::drive(ui.ctx(), id, goal, goal, SMOOTH, 0.7);
+        let at = raw.clamp(0.0, last);
         let low = at.floor() as usize;
         let high = at.ceil() as usize;
-        let rect = places[low].0.lerp_towards(&places[high].0, at - low as f32);
+        let mut rect = places[low].0.lerp_towards(&places[high].0, at - low as f32);
+        let past = (raw - at).abs();
+        let stretch = (speed.abs() * 0.03).min(0.2);
+        let squash = (past * 1.5).min(0.15);
+        rect = Rect::from_center_size(
+            rect.center(),
+            vec2(
+                rect.width() * (1.0 + stretch - squash),
+                rect.height() * (1.0 - 0.3 * stretch + 0.3 * squash),
+            ),
+        );
         // The mark goes over the buttons and under their texts.
         let mark = if enabled {
             p.accent_fill
@@ -367,6 +505,8 @@ pub enum Kind {
     Primary,
     Secondary,
     Plain,
+    /// As small as a plain button, coloured as the main one.
+    Accent,
 }
 
 /// A button that lights up under the pointer, sinks a little when pressed and blends into a
@@ -377,10 +517,10 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
     let (font, height): (egui::FontId, f32) = match kind {
         Kind::Primary => (strong(ui.ctx(), 17.0), 48.0),
         Kind::Secondary => (strong(ui.ctx(), 16.0), 44.0),
-        Kind::Plain => (egui::TextStyle::Button.resolve(ui.style()), 30.0),
+        Kind::Plain | Kind::Accent => (egui::TextStyle::Button.resolve(ui.style()), 30.0),
     };
     let (fill, stroke, ink) = match kind {
-        Kind::Primary => (p.accent_fill, Stroke::NONE, Color32::WHITE),
+        Kind::Primary | Kind::Accent => (p.accent_fill, Stroke::NONE, Color32::WHITE),
         Kind::Secondary | Kind::Plain => (p.raised, Stroke::new(1.0_f32, p.border), p.text),
     };
     let ink = if enabled {
@@ -393,7 +533,7 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
         fonts.layout(text.to_string(), font.clone(), color, width)
     };
     let width = match kind {
-        Kind::Plain => layout(label, ink, f32::INFINITY).size().x + 24.0,
+        Kind::Plain | Kind::Accent => layout(label, ink, f32::INFINITY).size().x + 24.0,
         _ => ui.available_width(),
     };
     let galley = layout(label, ink, width - 24.0);
@@ -447,6 +587,10 @@ pub fn plain(ui: &mut Ui, label: &str) -> Response {
     button(ui, label, Kind::Plain)
 }
 
+pub fn primary_inline(ui: &mut Ui, label: &str) -> Response {
+    button(ui, label, Kind::Accent)
+}
+
 /// A text link that opens and closes something, with a turning arrow.
 pub fn disclosure(ui: &mut Ui, label: &str, open: bool) -> Response {
     let p = palette(ui);
@@ -492,6 +636,12 @@ pub fn fading_text(ui: &mut Ui, salt: &str, text: &str, font: egui::FontId, colo
     if text.is_empty() && before.as_deref().is_none_or(str::is_empty) {
         return;
     }
+    // At rest it is an ordinary label, so the text can be selected and copied.
+    if before.is_none() {
+        let rich = RichText::new(text).font(font).color(color);
+        ui.add(egui::Label::new(rich).selectable(true).wrap());
+        return;
+    }
     let fonts = ui.painter().clone();
     let layout = |text: &str, alpha: f32| {
         fonts.layout(
@@ -519,14 +669,57 @@ pub fn fading_text(ui: &mut Ui, salt: &str, text: &str, font: egui::FontId, colo
     painter.galley(rect.min + vec2(0.0, 6.0 * (1.0 - t)), fresh, color);
 }
 
-/// A message that needs to be seen, coloured by how serious it is; it slides open when it
-/// shows up. `key` tells it apart from the other messages of the screen.
-pub fn callout(ui: &mut Ui, key: &str, tone: Tone, content: impl FnOnce(&mut Ui)) {
+/// A message that stays while its cause lasts, coloured by how serious it is. It slides open
+/// when `text` shows up and closed when it goes; the text can be selected and copied. `key`
+/// tells it apart from the other messages of the screen.
+pub fn callout(ui: &mut Ui, key: &str, tone: Tone, text: Option<String>) {
     let id = ui.scope_id().with(("callout", key));
-    motion::appearing(ui, id, |ui| {
+    motion::lingering(ui, id, text, |ui, text| {
         ui.add_space(2.0);
-        tinted(ui, tone, content);
+        tinted(ui, tone, |ui| {
+            ui.add(egui::Label::new(text.as_str()).selectable(true).wrap());
+        });
     });
+}
+
+/// A line under a field that says what is wrong with it.
+pub fn problem(ui: &mut Ui, text: &str) {
+    let color = palette(ui).bad;
+    ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+}
+
+/// A small round button with a cross, for closing or removing; big enough to hit.
+pub fn close_mark(ui: &mut Ui) -> Response {
+    let p = palette(ui);
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, "×"));
+    let lit = response.hovered() && enabled;
+    let hover = motion::spring(
+        ui.ctx(),
+        response.id.with("hover"),
+        f32::from(u8::from(lit)),
+        QUICK,
+    );
+    if hover > 0.0 {
+        ui.painter().circle_filled(
+            rect.center(),
+            12.0,
+            p.raised.lerp_to_gamma(p.border, 0.6).gamma_multiply(hover),
+        );
+    }
+    let color = p.muted.lerp_to_gamma(p.text, hover);
+    let stroke = Stroke::new(1.6_f32, color);
+    let c = rect.center();
+    ui.painter()
+        .line_segment([c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)], stroke);
+    ui.painter()
+        .line_segment([c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)], stroke);
+    if response.has_focus() {
+        ui.painter()
+            .circle_stroke(c, 13.0, Stroke::new(2.0_f32, p.accent));
+    }
+    response
 }
 
 fn tinted(ui: &mut Ui, tone: Tone, content: impl FnOnce(&mut Ui)) {

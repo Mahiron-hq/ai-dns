@@ -19,11 +19,25 @@ All notable changes to this project are documented here. The format follows
 - Weekly CI run, Dependabot, an advisory check (`cargo audit`) and a check with the minimum Rust
   version; release builds start only after CI has passed for the same commit.
 - Window animations: screens slide, the state sign and texts blend into the new state, the check
-  mark draws itself, buttons light up and sink when pressed, messages and sections slide open,
-  switches and choices glide, progress moves smoothly and dialogs grow in over a fading blur.
+  mark draws itself, buttons light up and sink when pressed, messages, cards and sections slide
+  open and closed, the main button and the progress blend into each other, the knob of a switch
+  swells when pressed, stretches as it moves and squashes against the end, dialogs grow in and
+  out over a fading blur, and the colours blend when the system switches between light and dark.
   With Windows animation effects turned off, everything changes at once.
 - Setup asks whether to add `ai-dns` to `PATH` (on) and to start AI-DNS in the system tray when
   signing in to Windows (off); both can be chosen in a silent install with `/TASKS`.
+- Notices pop up over the bottom of the window instead of pushing the content down: results of
+  a run, "Saved", errors and the path of a written report. Their text can be selected and copied;
+  they close by themselves unless the pointer rests on them, and errors stay until closed.
+- Removing an own domain or address can be undone for a few seconds ("Undo").
+- Text can be selected and copied where it is worth it: the state, messages, dialogs, the run
+  log, paths and addresses.
+- "Browse…" picks the folder of AI-DNS 1.x with the system dialog.
+- The settings show third-party licenses; `THIRD-PARTY-NOTICES.txt` with the licenses of all
+  built-in components ships with the program and the packages (`xtask notices <target>`).
+- Escape goes back from the settings and answers a dialog with its safest choice; so does a
+  click beside the dialog.
+- Fields have examples and say what is wrong with a provider id or a log folder.
 - Command line: short flags, `-v` for the version, a short help when no command is given, help
   and errors in the chosen language; `ai-dns --language ru` without a command saves the language;
   `ai-dns check` prints what it found.
@@ -49,6 +63,16 @@ All notable changes to this project are documented here. The format follows
   PowerShell is no longer started, which saved about a second on every action.
 
 ### Fixed
+
+- "Hide to tray" when the window is minimized works again (the window gets no frames while
+  minimized since egui 0.38).
+- Links open again, in the browser of the user rather than with administrator rights; copy and
+  paste work in text fields.
+- Settings are saved in the background, so the window no longer stops for a moment and
+  animations no longer jump after a change.
+- A closing section no longer ends with a jump.
+- The "?" hint opens 0.45 s after the pointer comes onto it even if the pointer moves, and stays
+  while the pointer is on the hint.
 
 - Linux: a linked `/etc/resolv.conf` is restored as the link; before, rollback left no file and
   names stopped resolving.

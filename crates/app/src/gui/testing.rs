@@ -145,5 +145,5 @@ pub fn has<S>(harness: &Harness<'_, S>, label: &str) -> bool {
 }
 
 pub fn settle<S>(harness: &mut Harness<'_, S>) {
-    harness.run_steps(4);
+    harness.run_steps(6);
 }

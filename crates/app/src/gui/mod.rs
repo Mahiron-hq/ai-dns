@@ -9,6 +9,7 @@ pub mod settings_view;
 #[cfg(test)]
 mod testing;
 mod theme;
+mod toast;
 #[cfg(test)]
 mod ui_tests;
 mod widgets;
@@ -22,9 +23,7 @@ use aidns_core::flow::actions::Options;
 use aidns_core::flow::status::Status;
 use aidns_core::flow::{Event, Level, Outcome};
 use aidns_core::text::{self, Lang};
-use eframe::egui::{self, Align2, RichText};
-
-use crate::autostart::Autostart;
+use eframe::egui::{self, RichText};
 
 use crate::runner::{self, Action};
 use settings_view::{Store, SystemStore};
@@ -98,6 +97,41 @@ pub(super) enum Cat {
     Missing,
 }
 
+fn ask(ui: &mut egui::Ui, asked: &Asked) -> Option<Answer> {
+    let font = theme::strong(ui.ctx(), 17.0);
+    ui.add(egui::Label::new(RichText::new(&asked.title).font(font)).wrap());
+    ui.add_space(6.0);
+    ui.add(egui::Label::new(&asked.body).selectable(true).wrap());
+    ui.add_space(12.0);
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (i, (label, answer)) in asked.buttons.iter().enumerate() {
+            let response = if i == 0 {
+                widgets::primary_inline(ui, label)
+            } else {
+                widgets::plain(ui, label)
+            };
+            if response.clicked() {
+                picked = Some(*answer);
+            }
+        }
+    });
+    // Escape and a click beside the dialog take the last, safest answer.
+    picked.or_else(|| {
+        ui.input(|i| i.key_pressed(egui::Key::Escape))
+            .then(|| asked.buttons.last().map(|(_, a)| *a))
+            .flatten()
+    })
+}
+
+/// A question of a run, as the dialog shows it.
+#[derive(Clone)]
+struct Asked {
+    title: String,
+    body: String,
+    buttons: Vec<(String, Answer)>,
+}
+
 pub struct App {
     lang: Lang,
     screen: Screen,
@@ -114,8 +148,6 @@ pub struct App {
     store: std::rc::Rc<dyn Store>,
     starter: Starter,
     show_details: bool,
-    autostart: Option<Autostart>,
-    autostart_error: Option<String>,
     close_refused: bool,
     logo: Option<egui::TextureHandle>,
     /// What the ledger looked like when the status was last read.
@@ -171,8 +203,6 @@ impl App {
             settings: settings_view::SettingsView::load(store.clone()),
             starter,
             show_details: false,
-            autostart: store.autostart(),
-            autostart_error: None,
             close_refused: false,
             logo: None,
             seen: store.stamp(),
@@ -223,6 +253,9 @@ impl App {
         if self.job.is_some() {
             return;
         }
+        // A run reads the settings from disk: a change still being written must be there.
+        self.settings.finish();
+        toast::dismiss(ctx, "outcome");
         self.events.clear();
         self.last_outcome = None;
         self.follow_up = None;
@@ -289,6 +322,9 @@ impl App {
             } else if action != Action::Status && !(outcome == Outcome::Cancelled && untouched) {
                 self.check_after(ctx, (action, outcome));
             }
+            if self.job.is_none() {
+                self.announce(ctx);
+            }
         }
         if self.job.is_some() {
             ctx.request_repaint_after(Duration::from_millis(150));
@@ -320,10 +356,16 @@ impl App {
     }
 
     fn dialog(&mut self, ctx: &egui::Context) {
-        let Some((question, reply)) = self.question.clone() else {
-            return;
-        };
-        let (title, body, buttons): (String, String, Vec<(String, Answer)>) = match &question {
+        let asked = self.question.as_ref().map(|(q, _)| self.asked(q));
+        if let Some(answer) = self.sheet(ctx, "dialog", asked, ask).flatten()
+            && let Some((_, reply)) = self.question.take()
+        {
+            let _ = reply.send(answer);
+        }
+    }
+
+    fn asked(&self, question: &Question) -> Asked {
+        let (title, body, buttons): (String, String, Vec<(String, Answer)>) = match question {
             Question::Required(ids) => (
                 self.t("Gui.Ask.RequiredTitle"),
                 text::format(
@@ -366,28 +408,83 @@ impl App {
                 ],
             ),
         };
-        let share = motion::appear(ctx, egui::Id::unique("dialog-open"));
-        let shown = egui::Window::new(title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        Asked {
+            title,
+            body,
+            buttons,
+        }
+    }
+
+    /// A dialog over the dimmed and blurred window that fades and grows in and out. `content` is
+    /// drawn from the last shown value while it fades out, and its answer is then ignored.
+    fn sheet<T, R>(
+        &self,
+        ctx: &egui::Context,
+        name: &str,
+        value: Option<T>,
+        content: impl FnOnce(&mut egui::Ui, &T) -> R,
+    ) -> Option<R>
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        let id = egui::Id::unique(("sheet", name));
+        let open = value.is_some();
+        let share = motion::presence(ctx, id, open);
+        let shown = match value {
+            Some(v) => {
+                ctx.data_mut(|d| d.insert_temp(id.with("kept"), v.clone()));
+                v
+            }
+            None if share > 0.0 => ctx.data(|d| d.get_temp::<T>(id.with("kept")))?,
+            None => return None,
+        };
+        self.backdrop.paint(ctx, share);
+        let p = theme::palette_of(ctx);
+        let frame = egui::Frame::new()
+            .fill(p.surface)
+            .stroke(egui::Stroke::new(1.0_f32, p.border))
+            .corner_radius(12)
+            .inner_margin(16)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: egui::Color32::from_black_alpha(70),
+            });
+        let mut answer = None;
+        let modal = egui::Modal::new(id.with("modal"))
+            .backdrop_color(egui::Color32::from_black_alpha(
+                ((if p.dark { 90.0 } else { 50.0 }) * share) as u8,
+            ))
+            .frame(frame)
             .show(ctx, |ui| {
-                ui.set_max_width((ctx.content_rect().width() - 60.0).min(440.0));
-                ui.label(body);
-                ui.add_space(10.0);
-                ui.horizontal_wrapped(|ui| {
-                    for (label, answer) in buttons {
-                        if widgets::plain(ui, &label).clicked() {
-                            let _ = reply.send(answer);
-                            self.question = None;
-                        }
-                    }
+                ui.set_max_width((ctx.content_rect().width() - 48.0).min(440.0));
+                ui.multiply_opacity(share);
+                answer = Some(content(ui, &shown));
+            });
+        motion::grow_layer(
+            ctx,
+            modal.response.layer_id,
+            modal.response.rect.center(),
+            share,
+        );
+        if !open {
+            return None;
+        }
+        // A click on the backdrop counts as Escape: the caller decides what it means.
+        if modal.backdrop_response.clicked() {
+            ctx.input_mut(|i| {
+                i.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
                 });
             });
-        if let Some(shown) = shown {
-            let window = &shown.response;
-            motion::grow_layer(ctx, window.layer_id, window.rect.center(), share);
+            ctx.request_repaint();
         }
+        answer
     }
 
     fn guide(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, page: u8) {
@@ -411,12 +508,12 @@ impl App {
             }
         } else {
             if widgets::primary(ui, &self.t("Gui.Button.Enable")).clicked() {
-                self.settings.save();
+                self.settings.save_now();
                 self.screen = Screen::Main;
                 self.start(ctx, Action::Enable, Options::default());
             }
             if widgets::secondary(ui, &self.t("Gui.Guide.Later")).clicked() {
-                self.settings.save();
+                self.settings.save_now();
                 self.screen = Screen::Main;
                 self.start(ctx, Action::Status, Options::default());
             }
@@ -455,7 +552,7 @@ impl App {
                         .add_enabled_ui(self.job.is_none(), |ui| widgets::plain(ui, &label))
                         .inner;
                     if open.clicked() {
-                        self.settings = settings_view::SettingsView::load(self.store.clone());
+                        self.settings.reload();
                         self.screen = Screen::Settings;
                     }
                 });
@@ -525,7 +622,8 @@ impl App {
             )
         });
         // There is no icon to go to where autostart is unknown.
-        let to_tray = self.autostart.is_some() && self.settings.state.settings.minimize_to_tray;
+        let to_tray =
+            self.settings.autostart().is_some() && self.settings.state.settings.minimize_to_tray;
         let running = self.job.as_ref().map(|j| j.action);
         match window_shuffle(closing, minimized, to_tray, running) {
             WindowStep::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -546,6 +644,20 @@ impl eframe::App for App {
         self.window.flush(std::time::Instant::now(), true);
     }
 
+    // Also runs while the window is minimized, when `ui` does not: going to the tray and
+    // finishing a run must not wait for the window to be shown again.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll(ctx);
+        self.watch_changes(ctx);
+        if let Some(found) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.new_version = found;
+            self.update_check = None;
+        }
+        self.settings.poll(ctx);
+        self.follow_the_window(ctx);
+        self.jot_down_the_window(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         // The window can stay white until the first input event unless a few frames are drawn.
@@ -556,28 +668,21 @@ impl eframe::App for App {
         if ctx.cumulative_pass_nr() == 0 {
             motion::watch_system(ctx);
         }
-        self.poll(ctx);
-        self.watch_changes(ctx);
-        if let Some(found) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.new_version = found;
-            self.update_check = None;
-        }
-        self.follow_the_window(ctx);
-        self.jot_down_the_window(ctx);
+        theme::follow(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.global_style()).inner_margin(16))
             .show(ui, |ui| {
                 widgets::column(ui, |ui| {
                     self.header(ui);
                     if let Some(version) = &self.new_version {
-                        ui.hyperlink_to(
-                            text::format(
-                                self.lang,
-                                "Gui.Update.Available",
-                                std::slice::from_ref(version),
-                            ),
-                            crate::config::release_url(version),
+                        let line = text::format(
+                            self.lang,
+                            "Gui.Update.Available",
+                            std::slice::from_ref(version),
                         );
+                        if ui.link(line).clicked() {
+                            crate::config::open_link(&crate::config::release_url(version));
+                        }
                     }
                 });
                 ui.add_space(8.0);
@@ -603,7 +708,6 @@ impl eframe::App for App {
                         let lang_before = self.settings.state.settings.language;
                         if self.settings.show(ui, self.lang) {
                             self.screen = Screen::Main;
-                            self.autostart = self.store.autostart();
                         }
                         if self.settings.state.settings.language != lang_before {
                             self.lang =
@@ -614,6 +718,7 @@ impl eframe::App for App {
             });
         self.dialog(ctx);
         self.secret_popup(ctx);
+        toast::paint(ctx);
     }
 }
 

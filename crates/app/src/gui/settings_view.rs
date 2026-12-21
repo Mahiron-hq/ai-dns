@@ -12,10 +12,18 @@ use aidns_core::settings::{
 use aidns_core::text::{self, Lang};
 use eframe::egui::{self, RichText};
 
+use std::sync::mpsc::{Receiver, channel};
+
 use super::motion;
 use super::theme::{palette, strong};
+use super::toast::{self, Toast};
 use super::widgets::{self, Tone};
 use crate::autostart::Autostart;
+
+/// The result of a save made in the background, with the state as the save left it.
+pub type Saved = (SettingsState, Result<(), String>);
+/// The result of turning autostart on or off, with what is set afterwards.
+pub type Switched = (Result<(), String>, Option<Autostart>);
 
 /// Where the window keeps its settings and writes reports.
 pub trait Store {
@@ -36,6 +44,25 @@ pub trait Store {
     /// The named VPN tunnel that carries the traffic now, if any.
     fn vpn(&self) -> Option<String> {
         None
+    }
+    /// Saves without making the window wait; the answer comes on the channel.
+    fn save_later(&self, mut state: SettingsState) -> Receiver<Saved> {
+        let (sender, receiver) = channel();
+        let result = self.save(&mut state);
+        let _ = sender.send((state, result));
+        receiver
+    }
+    /// Turns autostart on or off without making the window wait; answers with what is now set.
+    fn set_autostart_later(&self, on: bool) -> Receiver<Switched> {
+        let (sender, receiver) = channel();
+        let result = self.set_autostart(on);
+        let _ = sender.send((result, self.autostart()));
+        receiver
+    }
+    fn report_later(&self) -> Receiver<std::io::Result<std::path::PathBuf>> {
+        let (sender, receiver) = channel();
+        let _ = sender.send(self.report());
+        receiver
     }
 }
 
@@ -111,6 +138,34 @@ impl Store for SystemStore {
     fn vpn(&self) -> Option<String> {
         crate::netwatch::tunnel(aidns_system::current().as_ref())
     }
+
+    // Saving also registers the scheduled check, which starts other programs: it would stop the
+    // window for a moment and make every animation jump.
+    fn save_later(&self, mut state: SettingsState) -> Receiver<Saved> {
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || {
+            let result = SystemStore.save(&mut state);
+            let _ = sender.send((state, result));
+        });
+        receiver
+    }
+
+    fn set_autostart_later(&self, on: bool) -> Receiver<Switched> {
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || {
+            let result = SystemStore.set_autostart(on);
+            let _ = sender.send((result, SystemStore.autostart()));
+        });
+        receiver
+    }
+
+    fn report_later(&self) -> Receiver<std::io::Result<std::path::PathBuf>> {
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(SystemStore.report());
+        });
+        receiver
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +174,16 @@ enum Note {
     Good(String),
     Bad(String),
 }
+
+/// Something removed from a list, kept for a few seconds so it can be put back.
+#[derive(Debug, Clone, PartialEq)]
+enum Removed {
+    Domain(usize, CustomService),
+    Resolver(usize, std::net::Ipv4Addr),
+    Blocked(usize, std::net::Ipv4Addr),
+}
+
+const UNDO: &str = "settings-undo";
 
 pub struct SettingsView {
     pub state: SettingsState,
@@ -131,6 +196,13 @@ pub struct SettingsView {
     new_resolver: String,
     new_blocked: String,
     import_path: String,
+    saving: Option<Receiver<Saved>>,
+    save_again: bool,
+    switching: Option<Receiver<Switched>>,
+    reporting: Option<Receiver<std::io::Result<std::path::PathBuf>>>,
+    browsing: Option<Receiver<Option<std::path::PathBuf>>>,
+    removed: Option<Removed>,
+    lang: Lang,
 }
 
 const MODE_WIDTH: f32 = 204.0;
@@ -161,16 +233,168 @@ impl SettingsView {
             new_resolver: String::new(),
             new_blocked: String::new(),
             import_path: String::new(),
+            saving: None,
+            save_again: false,
+            switching: None,
+            reporting: None,
+            browsing: None,
+            removed: None,
+            lang: Lang::En,
         }
     }
 
-    /// Saves at once; settings are changed only on purpose, so a damaged file is replaced (a copy
-    /// is kept) only now.
+    /// Reads the settings again unless something is still being written.
+    pub fn reload(&mut self) {
+        if self.saving.is_none() && self.switching.is_none() {
+            self.state = self.store.load();
+            self.autostart = self.store.autostart();
+        }
+    }
+
+    /// Whether AI-DNS can start with Windows here, and whether it does, as last chosen.
+    pub fn autostart(&self) -> Option<Autostart> {
+        self.autostart
+    }
+
+    /// Saves at once, in the background; settings are changed only on purpose, so a damaged
+    /// file is replaced (a copy is kept) only now.
     pub fn save(&mut self) {
+        if self.saving.is_some() {
+            self.save_again = true;
+            return;
+        }
+        self.saving = Some(self.store.save_later(self.state.clone()));
+    }
+
+    /// Saves and waits, for a run that reads the settings right after.
+    pub fn save_now(&mut self) {
+        self.finish();
         self.message = Some(match self.store.save(&mut self.state) {
             Ok(()) => Note::Saved,
             Err(e) => Note::Bad(e),
         });
+    }
+
+    /// Waits for a save still being written.
+    pub fn finish(&mut self) {
+        while let Some(saving) = self.saving.take() {
+            if let Ok((state, result)) = saving.recv() {
+                self.saved(state, result);
+            }
+            if std::mem::take(&mut self.save_again) {
+                self.saving = Some(self.store.save_later(self.state.clone()));
+            }
+        }
+    }
+
+    fn saved(&mut self, state: SettingsState, result: Result<(), String>) {
+        self.state.damage = state.damage;
+        self.message = Some(match result {
+            Ok(()) => Note::Saved,
+            Err(e) => Note::Bad(e),
+        });
+    }
+
+    pub fn change_autostart(&mut self, on: bool) {
+        if self.switching.is_some() {
+            return;
+        }
+        // The switch moves at once; it moves back if Windows refuses.
+        if let Some(autostart) = &mut self.autostart {
+            autostart.on = on;
+        }
+        self.switching = Some(self.store.set_autostart_later(on));
+    }
+
+    /// Picks up what finished in the background and tells about it.
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
+        if let Some(Ok((state, result))) = self.saving.as_ref().map(Receiver::try_recv) {
+            self.saving = None;
+            self.saved(state, result);
+            if std::mem::take(&mut self.save_again) {
+                self.save();
+            }
+        }
+        if let Some(Ok((result, now))) = self.switching.as_ref().map(Receiver::try_recv) {
+            self.switching = None;
+            self.autostart = now;
+            if let Err(e) = result {
+                let failed = text::format(lang, "Gui.Autostart.Failed", &[e]);
+                self.message = Some(Note::Bad(failed));
+            }
+        }
+        if let Some(Ok(result)) = self.reporting.as_ref().map(Receiver::try_recv) {
+            self.reporting = None;
+            self.message = Some(match result {
+                Ok(path) => Note::Good(text::format(
+                    lang,
+                    "Report.Written",
+                    &[path.to_string_lossy().into_owned()],
+                )),
+                Err(e) => Note::Bad(text::format(lang, "Report.Failed", &[e.to_string()])),
+            });
+        }
+        if let Some(Ok(chosen)) = self.browsing.as_ref().map(Receiver::try_recv) {
+            self.browsing = None;
+            if let Some(folder) = chosen {
+                self.import_path = folder.to_string_lossy().into_owned();
+            }
+        }
+        if self.saving.is_some()
+            || self.switching.is_some()
+            || self.reporting.is_some()
+            || self.browsing.is_some()
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(40));
+        }
+        if toast::chosen(ctx, UNDO)
+            && let Some(removed) = self.removed.take()
+        {
+            let s = &mut self.state.settings;
+            match removed {
+                Removed::Domain(i, c) => {
+                    s.custom_services.insert(i.min(s.custom_services.len()), c)
+                }
+                Removed::Resolver(i, a) => {
+                    s.custom_resolvers
+                        .insert(i.min(s.custom_resolvers.len()), a);
+                }
+                Removed::Blocked(i, a) => {
+                    s.blocked_addresses
+                        .insert(i.min(s.blocked_addresses.len()), a);
+                }
+            }
+            self.save();
+        }
+        match self.message.take() {
+            Some(Note::Saved) => toast::show(
+                ctx,
+                Toast::new("saved", Tone::Ok, text::get(lang, "Gui.Settings.Saved")).brief(),
+            ),
+            Some(Note::Good(line)) => toast::show(ctx, Toast::new("good", Tone::Ok, line)),
+            Some(Note::Bad(line)) => toast::show(ctx, Toast::new("bad", Tone::Bad, line)),
+            None => {}
+        }
+    }
+
+    /// Offers to put back what was just removed from a list.
+    fn offer_undo(&mut self, ctx: &egui::Context, removed: Removed) {
+        let lang = self.lang;
+        let name = match &removed {
+            Removed::Domain(_, c) => c.domain.clone(),
+            Removed::Resolver(_, a) | Removed::Blocked(_, a) => a.to_string(),
+        };
+        self.removed = Some(removed);
+        toast::show(
+            ctx,
+            Toast::new(
+                "removed",
+                Tone::Off,
+                text::format(lang, "Gui.Settings.Removed", &[name]),
+            )
+            .action(text::get(lang, "Gui.Settings.Undo"), UNDO),
+        );
     }
 
     pub fn service_modes(&mut self, ui: &mut egui::Ui, lang: Lang, web_only: bool) -> bool {
@@ -215,6 +439,7 @@ impl SettingsView {
 
     /// Draws the settings; returns true when the user goes back.
     pub fn show(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
+        self.lang = lang;
         let t = |key: &str| text::get(lang, key);
         let mut back = false;
         widgets::column(ui, |ui| {
@@ -224,30 +449,23 @@ impl SettingsView {
                 }
                 let font = strong(ui.ctx(), 18.0);
                 ui.label(RichText::new(t("Gui.Button.Settings")).font(font));
-                if self.message == Some(Note::Saved) {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let color = palette(ui).ok;
-                        ui.label(RichText::new(t("Gui.Settings.Saved")).small().color(color));
-                    });
-                }
             });
             // Above the settings, where it is seen however long they are.
-            if let Some(damage) = &self.state.damage {
-                let text = text::format(lang, "Gui.Settings.Damaged", std::slice::from_ref(damage));
-                widgets::callout(ui, "damaged", Tone::Bad, |ui| {
-                    ui.label(text);
-                });
-            }
-            match &self.message {
-                Some(Note::Good(text)) => widgets::callout(ui, "good", Tone::Ok, |ui| {
-                    ui.label(text);
-                }),
-                Some(Note::Bad(text)) => widgets::callout(ui, "bad", Tone::Bad, |ui| {
-                    ui.label(text);
-                }),
-                Some(Note::Saved) | None => {}
-            }
+            let damage = self
+                .state
+                .damage
+                .as_ref()
+                .map(|d| text::format(lang, "Gui.Settings.Damaged", std::slice::from_ref(d)));
+            widgets::callout(ui, "damaged", Tone::Bad, damage);
         });
+        // Escape goes back, unless it closes a list or leaves a text field first.
+        let typing = ui.ctx().memory(|m| m.focused().is_some());
+        if !typing
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            back = true;
+        }
         ui.add_space(4.0);
         let mut changed = false;
         widgets::scrolled(ui, |ui| {
@@ -271,6 +489,7 @@ impl SettingsView {
             self.save();
             ui.ctx().request_repaint();
         }
+        self.poll(ui.ctx());
         back
     }
 
@@ -310,20 +529,34 @@ impl SettingsView {
         widgets::section(ui, &t("Gui.Settings.Help"));
         widgets::card(ui, |ui| {
             let title = t("Gui.Settings.Report");
-            let hint = t("Gui.Settings.ReportHint");
+            let busy = self.reporting.is_some();
+            let hint = t(if busy {
+                "Gui.Settings.ReportBusy"
+            } else {
+                "Gui.Settings.ReportHint"
+            });
             let help = t("Gui.Settings.ReportHelp");
-            if widgets::action_row_help(ui, &title, Some(&hint), &help).clicked() {
-                self.message = Some(match self.store.report() {
-                    Ok(path) => Note::Good(text::format(
-                        lang,
-                        "Report.Written",
-                        &[path.to_string_lossy().into_owned()],
-                    )),
-                    Err(e) => Note::Bad(text::format(lang, "Report.Failed", &[e.to_string()])),
-                });
+            let clicked = ui
+                .add_enabled_ui(!busy, |ui| {
+                    widgets::action_row_help(ui, &title, Some(&hint), &help).clicked()
+                })
+                .inner;
+            if clicked {
+                self.reporting = Some(self.store.report_later());
             }
             widgets::divider(ui);
-            ui.hyperlink_to(t("Gui.Settings.Project"), crate::config::REPOSITORY);
+            let title = t("Gui.Settings.Project");
+            if widgets::action_row(ui, &title, Some(crate::config::REPOSITORY)).clicked() {
+                crate::config::open_link(crate::config::REPOSITORY);
+            }
+            widgets::divider(ui);
+            let title = t("Gui.Settings.Licenses");
+            let hint = t("Gui.Settings.LicensesHint");
+            if widgets::action_row(ui, &title, Some(&hint)).clicked()
+                && !crate::config::open_notices()
+            {
+                self.message = Some(Note::Bad(t("Gui.Settings.LicensesMissing")));
+            }
         });
         changed
     }
@@ -338,11 +571,7 @@ impl SettingsView {
             let hint = t(autostart_hint(autostart));
             ui.add_enabled_ui(autostart.allowed || autostart.on, |ui| {
                 if widgets::switch_row(ui, &mut on, &title, Some(&hint)).changed() {
-                    if let Err(e) = self.store.set_autostart(on) {
-                        let failed = text::format(lang, "Gui.Autostart.Failed", &[e]);
-                        self.message = Some(Note::Bad(failed));
-                    }
-                    self.autostart = self.store.autostart();
+                    self.change_autostart(on);
                 }
             });
             widgets::divider(ui);
@@ -407,8 +636,8 @@ impl SettingsView {
     fn advanced(&mut self, ui: &mut egui::Ui, lang: Lang) -> bool {
         let t = |key: &str| text::get(lang, key);
         let mut changed = false;
+        let mut removed = None;
         let s = &mut self.state.settings;
-        widgets::section(ui, &t("Gui.Settings.Mode"));
         let before = (
             s.mode,
             s.hosts,
@@ -417,37 +646,55 @@ impl SettingsView {
             s.trace,
             s.use_dns_switch,
         );
-        ui.radio_value(&mut s.mode, ApplyMode::Split, t("Gui.Settings.ModeSplit"));
-        ui.radio_value(&mut s.mode, ApplyMode::Full, t("Gui.Settings.ModeFull"));
-        ui.add_space(8.0);
-        widgets::section(ui, &t("Gui.Settings.System"));
-        widgets::switch_row(
-            ui,
-            &mut s.system.browser_policies,
-            &t("Gui.Settings.Browsers"),
-            None,
-        );
-        widgets::switch_row(ui, &mut s.system.ipv6, &t("Gui.Settings.Ipv6"), None);
-        widgets::switch_row(ui, &mut s.system.nrpt, &t("Gui.Settings.Nrpt"), None);
-        widgets::switch_row(ui, &mut s.system.doh, &t("Gui.Settings.Doh"), None);
-        ui.label(t("Gui.Settings.Hosts"));
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut s.hosts, HostsPolicy::Ask, t("Gui.Settings.HostsAsk"));
-            ui.selectable_value(
-                &mut s.hosts,
-                HostsPolicy::Disable,
-                t("Gui.Settings.HostsDisable"),
+        widgets::section(ui, &t("Gui.Settings.Mode"));
+        widgets::card(ui, |ui| {
+            widgets::segmented(
+                ui,
+                &mut s.mode,
+                &[
+                    (ApplyMode::Split, t("Gui.Settings.ModeSplit")),
+                    (ApplyMode::Full, t("Gui.Settings.ModeFull")),
+                ],
             );
-            ui.selectable_value(&mut s.hosts, HostsPolicy::Keep, t("Gui.Settings.HostsKeep"));
         });
-        widgets::switch_row(ui, &mut s.confirm_changes, &t("Gui.Settings.Confirm"), None);
-        widgets::switch_row(ui, &mut s.trace, &t("Gui.Settings.Trace"), None);
-        widgets::switch_row(
-            ui,
-            &mut s.use_dns_switch,
-            &t("Gui.Settings.DnsSwitch"),
-            None,
-        );
+        widgets::section(ui, &t("Gui.Settings.System"));
+        widgets::card(ui, |ui| {
+            let rows = [
+                (&mut s.system.browser_policies, "Gui.Settings.Browsers"),
+                (&mut s.system.ipv6, "Gui.Settings.Ipv6"),
+                (&mut s.system.nrpt, "Gui.Settings.Nrpt"),
+                (&mut s.system.doh, "Gui.Settings.Doh"),
+            ];
+            for (i, (value, key)) in rows.into_iter().enumerate() {
+                if i > 0 {
+                    widgets::divider(ui);
+                }
+                widgets::switch_row(ui, value, &t(key), None);
+            }
+            widgets::divider(ui);
+            ui.label(t("Gui.Settings.Hosts"));
+            widgets::segmented(
+                ui,
+                &mut s.hosts,
+                &[
+                    (HostsPolicy::Ask, t("Gui.Settings.HostsAsk")),
+                    (HostsPolicy::Disable, t("Gui.Settings.HostsDisable")),
+                    (HostsPolicy::Keep, t("Gui.Settings.HostsKeep")),
+                ],
+            );
+        });
+        widgets::card(ui, |ui| {
+            widgets::switch_row(ui, &mut s.confirm_changes, &t("Gui.Settings.Confirm"), None);
+            widgets::divider(ui);
+            widgets::switch_row(ui, &mut s.trace, &t("Gui.Settings.Trace"), None);
+            widgets::divider(ui);
+            widgets::switch_row(
+                ui,
+                &mut s.use_dns_switch,
+                &t("Gui.Settings.DnsSwitch"),
+                None,
+            );
+        });
         changed |= before
             != (
                 s.mode,
@@ -458,53 +705,60 @@ impl SettingsView {
                 s.use_dns_switch,
             );
 
-        ui.add_space(8.0);
         widgets::section(ui, &t("Gui.Settings.Domains"));
-        let mut remove = None;
-        for (i, c) in s.custom_services.iter_mut().enumerate() {
-            // The name gets its own line: it can be longer than the window is wide.
-            ui.label(&c.domain);
-            ui.horizontal(|ui| {
-                let mut mode = c.mode;
-                mode_choice(ui, lang, &format!("custom-{i}"), &c.domain, &mut mode);
-                if mode != c.mode {
-                    c.mode = mode;
-                    changed = true;
-                }
-                if ui.small_button("×").clicked() {
-                    remove = Some(i);
-                }
-            });
-        }
-        if let Some(i) = remove {
-            s.custom_services.remove(i);
-            changed = true;
-        }
-        match self.pending_domain.clone() {
-            Some(pending) => {
-                ui.label(text::format(
-                    lang,
-                    "Gui.Settings.DomainScope",
-                    std::slice::from_ref(&pending.domain),
-                ));
+        widgets::card(ui, |ui| {
+            let mut remove = None;
+            for (i, c) in s.custom_services.iter_mut().enumerate() {
+                // The name gets its own line: it can be longer than the window is wide.
+                ui.add(egui::Label::new(&c.domain).selectable(true).wrap());
                 ui.horizontal(|ui| {
-                    if widgets::plain(ui, &t("Gui.Ask.Apply")).clicked() {
-                        s.custom_services.push(CustomService {
-                            domain: pending.domain.clone(),
-                            mode: Mode::Required,
-                        });
-                        self.pending_domain = None;
-                        self.new_domain.clear();
+                    let mut mode = c.mode;
+                    mode_choice(ui, lang, &format!("custom-{i}"), &c.domain, &mut mode);
+                    if mode != c.mode {
+                        c.mode = mode;
                         changed = true;
                     }
-                    if widgets::plain(ui, &t("Gui.Ask.Cancel")).clicked() {
-                        self.pending_domain = None;
+                    if widgets::close_mark(ui).clicked() {
+                        remove = Some(i);
                     }
                 });
+                widgets::divider(ui);
             }
-            None => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.text_edit_singleline(&mut self.new_domain)
+            if let Some(i) = remove {
+                removed = Some(Removed::Domain(i, s.custom_services.remove(i)));
+                changed = true;
+            }
+            match self.pending_domain.clone() {
+                Some(pending) => {
+                    ui.add(
+                        egui::Label::new(text::format(
+                            lang,
+                            "Gui.Settings.DomainScope",
+                            std::slice::from_ref(&pending.domain),
+                        ))
+                        .wrap(),
+                    );
+                    ui.horizontal(|ui| {
+                        if widgets::plain(ui, &t("Gui.Ask.Apply")).clicked() {
+                            s.custom_services.push(CustomService {
+                                domain: pending.domain.clone(),
+                                mode: Mode::Required,
+                            });
+                            self.pending_domain = None;
+                            self.new_domain.clear();
+                            changed = true;
+                        }
+                        if widgets::plain(ui, &t("Gui.Ask.Cancel")).clicked() {
+                            self.pending_domain = None;
+                        }
+                    });
+                }
+                None => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.new_domain)
+                                .hint_text("example.com"),
+                        )
                         .widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::TextInput,
@@ -512,111 +766,162 @@ impl SettingsView {
                                 t("Gui.Settings.Domains"),
                             )
                         });
-                    if widgets::plain(ui, &t("Gui.Settings.Add")).clicked() {
-                        let table = s.service_table();
-                        match normalize_user_domain(&self.new_domain) {
-                            None => {
-                                self.message = Some(Note::Bad(text::format(
-                                    lang,
-                                    "Gui.Settings.DomainInvalid",
-                                    std::slice::from_ref(&self.new_domain),
-                                )))
+                        if widgets::plain(ui, &t("Gui.Settings.Add")).clicked() {
+                            let table = s.service_table();
+                            match normalize_user_domain(&self.new_domain) {
+                                None => {
+                                    self.message = Some(Note::Bad(text::format(
+                                        lang,
+                                        "Gui.Settings.DomainInvalid",
+                                        std::slice::from_ref(&self.new_domain),
+                                    )));
+                                }
+                                Some(_) if s.custom_services.len() >= CUSTOM_SERVICE_LIMIT => {
+                                    self.message = Some(Note::Bad(t("Gui.Settings.Limit")));
+                                }
+                                Some(d) if services::find_overlap(&d.domain, &table).is_some() => {
+                                    self.message = Some(Note::Bad(text::format(
+                                        lang,
+                                        "Gui.Settings.DomainOverlap",
+                                        &[d.domain],
+                                    )));
+                                }
+                                Some(d) => self.pending_domain = Some(d),
                             }
-                            Some(_) if s.custom_services.len() >= CUSTOM_SERVICE_LIMIT => {
-                                self.message = Some(Note::Bad(t("Gui.Settings.Limit")))
-                            }
-                            Some(d) if services::find_overlap(&d.domain, &table).is_some() => {
-                                self.message = Some(Note::Bad(text::format(
-                                    lang,
-                                    "Gui.Settings.DomainOverlap",
-                                    &[d.domain],
-                                )));
-                            }
-                            Some(d) => self.pending_domain = Some(d),
                         }
-                    }
-                });
-            }
-        }
-
-        ui.add_space(8.0);
-        widgets::section(ui, &t("Gui.Settings.Resolvers"));
-        ui.label(
-            RichText::new(t("Gui.Settings.ResolversHint"))
-                .small()
-                .color(palette(ui).muted),
-        );
-        changed |= address_list(
-            ui,
-            lang,
-            &mut s.custom_resolvers,
-            &mut self.new_resolver,
-            &mut self.message,
-            "own",
-            &t("Gui.Settings.Resolvers"),
-        );
-        widgets::section(ui, &t("Gui.Settings.Blocked"));
-        changed |= address_list(
-            ui,
-            lang,
-            &mut s.blocked_addresses,
-            &mut self.new_blocked,
-            &mut self.message,
-            "blocked",
-            &t("Gui.Settings.Blocked"),
-        );
-        let label = ui.label(t("Gui.Settings.Pinned"));
-        let before = s.pinned_provider.clone();
-        ui.text_edit_singleline(&mut s.pinned_provider)
-            .labelled_by(label.id);
-        if s.pinned_provider != before
-            && (s.pinned_provider.is_empty()
-                || aidns_core::catalog::is_provider_id(&s.pinned_provider))
-        {
-            changed = true;
-        }
-        let label = ui.label(t("Gui.Settings.LogDir"));
-        if ui
-            .text_edit_singleline(&mut s.log_directory)
-            .labelled_by(label.id)
-            .lost_focus()
-        {
-            changed = true;
-        }
-        ui.add_space(8.0);
-        widgets::section(ui, &t("Gui.Settings.Import"));
-        ui.label(
-            RichText::new(t("Gui.Settings.ImportHint"))
-                .small()
-                .color(palette(ui).muted),
-        );
-        ui.horizontal_wrapped(|ui| {
-            ui.text_edit_singleline(&mut self.import_path)
-                .widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, t("Gui.Settings.Import"))
-                });
-            if widgets::plain(ui, &t("Gui.Settings.ImportButton")).clicked() {
-                let file = std::path::Path::new(self.import_path.trim()).join("settings.json");
-                match std::fs::read(&file)
-                    .ok()
-                    .and_then(|b| aidns_core::settings::parse(&b).ok())
-                {
-                    Some(loaded) => {
-                        self.state.settings = loaded.settings;
-                        changed = true;
-                    }
-                    None => {
-                        self.message = Some(Note::Bad(text::format(
-                            lang,
-                            "Gui.Settings.ImportFailed",
-                            &[file.to_string_lossy().into_owned()],
-                        )))
-                    }
+                    });
                 }
             }
         });
+
+        let lists = (s.custom_resolvers.clone(), s.blocked_addresses.clone());
+        widgets::section(ui, &t("Gui.Settings.Resolvers"));
+        widgets::muted(ui, &t("Gui.Settings.ResolversHint"));
+        widgets::card(ui, |ui| {
+            if let Some((i, a)) = address_list(
+                ui,
+                lang,
+                &mut s.custom_resolvers,
+                &mut self.new_resolver,
+                &mut self.message,
+                "own",
+                &t("Gui.Settings.Resolvers"),
+            ) {
+                removed = Some(Removed::Resolver(i, a));
+            }
+        });
+        widgets::section(ui, &t("Gui.Settings.Blocked"));
+        widgets::card(ui, |ui| {
+            if let Some((i, a)) = address_list(
+                ui,
+                lang,
+                &mut s.blocked_addresses,
+                &mut self.new_blocked,
+                &mut self.message,
+                "blocked",
+                &t("Gui.Settings.Blocked"),
+            ) {
+                removed = Some(Removed::Blocked(i, a));
+            }
+        });
+
+        widgets::section(ui, &t("Gui.Settings.Other"));
+        widgets::card(ui, |ui| {
+            let label = ui.label(t("Gui.Settings.Pinned"));
+            let edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut s.pinned_provider)
+                        .hint_text(t("Gui.Settings.PinnedHint")),
+                )
+                .labelled_by(label.id);
+            let valid = s.pinned_provider.is_empty()
+                || aidns_core::catalog::is_provider_id(&s.pinned_provider);
+            if edit.changed() && valid {
+                changed = true;
+            }
+            if !valid {
+                widgets::problem(ui, &t("Gui.Settings.PinnedInvalid"));
+            }
+            widgets::divider(ui);
+            let label = ui.label(t("Gui.Settings.LogDir"));
+            let edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut s.log_directory)
+                        .hint_text(t("Gui.Settings.LogDirHint")),
+                )
+                .labelled_by(label.id);
+            let valid = s.log_directory.trim().is_empty()
+                || std::path::Path::new(s.log_directory.trim()).is_absolute();
+            if edit.lost_focus() && valid {
+                changed = true;
+            }
+            if !valid {
+                widgets::problem(ui, &t("Gui.Settings.LogDirInvalid"));
+            }
+        });
+
+        widgets::section(ui, &t("Gui.Settings.Import"));
+        widgets::muted(ui, &t("Gui.Settings.ImportHint"));
+        widgets::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.import_path)
+                        .hint_text(t("Gui.Settings.ImportPlaceholder")),
+                )
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, t("Gui.Settings.Import"))
+                });
+                let picking = self.browsing.is_some();
+                let browse = ui
+                    .add_enabled_ui(!picking, |ui| widgets::plain(ui, &t("Gui.Settings.Browse")))
+                    .inner;
+                if browse.clicked() {
+                    self.browsing = Some(pick_folder());
+                }
+                if widgets::plain(ui, &t("Gui.Settings.ImportButton")).clicked() {
+                    let file = std::path::Path::new(self.import_path.trim()).join("settings.json");
+                    match std::fs::read(&file)
+                        .ok()
+                        .and_then(|b| aidns_core::settings::parse(&b).ok())
+                    {
+                        Some(loaded) => {
+                            self.state.settings = loaded.settings;
+                            changed = true;
+                        }
+                        None => {
+                            self.message = Some(Note::Bad(text::format(
+                                lang,
+                                "Gui.Settings.ImportFailed",
+                                &[file.to_string_lossy().into_owned()],
+                            )));
+                        }
+                    }
+                }
+            });
+        });
+        if lists
+            != (
+                self.state.settings.custom_resolvers.clone(),
+                self.state.settings.blocked_addresses.clone(),
+            )
+        {
+            changed = true;
+        }
+        if let Some(removed) = removed {
+            changed = true;
+            self.offer_undo(ui.ctx(), removed);
+        }
         changed
     }
+}
+
+/// Asks for a folder with the system dialog, without making the window wait.
+fn pick_folder() -> Receiver<Option<std::path::PathBuf>> {
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(rfd::FileDialog::new().pick_folder());
+    });
+    receiver
 }
 
 fn mode_choice(ui: &mut egui::Ui, lang: Lang, id: &str, name: &str, mode: &mut Mode) {
@@ -637,6 +942,7 @@ fn mode_choice(ui: &mut egui::Ui, lang: Lang, id: &str, name: &str, mode: &mut M
     });
 }
 
+/// A list of addresses with a field to add one; returns what was removed, if anything.
 fn address_list(
     ui: &mut egui::Ui,
     lang: Lang,
@@ -645,25 +951,22 @@ fn address_list(
     message: &mut Option<Note>,
     id: &str,
     name: &str,
-) -> bool {
-    let mut changed = false;
+) -> Option<(usize, std::net::Ipv4Addr)> {
     let mut remove = None;
     for (i, a) in list.iter().enumerate() {
         ui.horizontal(|ui| {
-            ui.label(a.to_string());
-            if ui.small_button("×").clicked() {
+            ui.add(egui::Label::new(a.to_string()).selectable(true));
+            if widgets::close_mark(ui).clicked() {
                 remove = Some(i);
             }
         });
     }
-    if let Some(i) = remove {
-        list.remove(i);
-        changed = true;
-    }
+    let removed = remove.map(|i| (i, list.remove(i)));
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(input)
                 .id_salt(id)
+                .hint_text("1.2.3.4")
                 .desired_width(140.0),
         )
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
@@ -672,7 +975,6 @@ fn address_list(
                 Some(ip) if list.len() < LIST_LIMIT && !list.contains(&ip) => {
                     list.push(ip);
                     input.clear();
-                    changed = true;
                 }
                 Some(_) => *message = Some(Note::Bad(text::get(lang, "Gui.Settings.Limit"))),
                 None => {
@@ -680,12 +982,12 @@ fn address_list(
                         lang,
                         "Gui.Settings.AddressInvalid",
                         std::slice::from_ref(input),
-                    )))
+                    )));
                 }
             }
         }
     });
-    changed
+    removed
 }
 
 #[cfg(test)]
@@ -706,6 +1008,7 @@ mod tests {
             .build_ui_state(
                 |ui, view: &mut SettingsView| {
                     view.show(ui, Lang::En);
+                    crate::gui::toast::paint(ui.ctx());
                 },
                 view,
             );
@@ -882,6 +1185,12 @@ mod tests {
         h.get_all_by_label("×").next().unwrap().click();
         settle(&mut h);
         assert!(store.state.borrow().settings.custom_resolvers.is_empty());
+        assert!(has(&h, "Removed: 9.9.9.9."));
+        click(&mut h, "Gui.Settings.Undo");
+        assert_eq!(store.state.borrow().settings.custom_resolvers.len(), 1);
+        h.state_mut().state.settings.pinned_provider = "Bad Id".into();
+        settle(&mut h);
+        assert!(has(&h, &en("Gui.Settings.PinnedInvalid")));
 
         let dir = tempfile::tempdir().unwrap();
         h.state_mut().import_path = dir.path().to_string_lossy().into_owned();

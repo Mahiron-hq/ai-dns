@@ -472,8 +472,236 @@ fn stage(
         fs::copy(root.join(doc), &to).map_err(|e| format!("{doc}: {e}"))?;
         files.push(to);
     }
+    files.push(write_notices(target, &folder)?);
     Ok((folder, files))
 }
+
+/// Writes the names, licenses and license texts of every crate built into AI-DNS for `target`.
+fn notices(target: &str) -> Result<String, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let output = std::process::Command::new("cargo")
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--filter-platform",
+            target,
+        ])
+        .current_dir(repo_root())
+        .output()
+        .map_err(|e| format!("cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let meta: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    let packages: BTreeMap<&str, &serde_json::Value> = meta["packages"]
+        .as_array()
+        .ok_or("no packages")?
+        .iter()
+        .filter_map(|p| Some((p["id"].as_str()?, p)))
+        .collect();
+    let nodes: BTreeMap<&str, &serde_json::Value> = meta["resolve"]["nodes"]
+        .as_array()
+        .ok_or("no resolve")?
+        .iter()
+        .filter_map(|n| Some((n["id"].as_str()?, n)))
+        .collect();
+    let root = packages
+        .iter()
+        .find(|(_, p)| p["name"] == "ai-dns")
+        .map(|(id, _)| *id)
+        .ok_or("ai-dns not found")?;
+    // Only what ends up in the program: normal dependencies, not build or test ones.
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![root];
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        for dep in nodes
+            .get(id)
+            .and_then(|n| n["deps"].as_array())
+            .into_iter()
+            .flatten()
+        {
+            let normal = dep["dep_kinds"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|k| k["kind"].is_null()));
+            if normal && let Some(next) = dep["pkg"].as_str() {
+                todo.push(next);
+            }
+        }
+    }
+    let mut texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut list = String::new();
+    let mut crates: Vec<&serde_json::Value> = seen
+        .iter()
+        .filter_map(|id| packages.get(id).copied())
+        .filter(|p| p["source"].is_string())
+        .collect();
+    crates.sort_by_key(|p| (p["name"].as_str(), p["version"].as_str()));
+    for p in &crates {
+        let name = format!(
+            "{} {}",
+            p["name"].as_str().unwrap_or_default(),
+            p["version"].as_str().unwrap_or_default()
+        );
+        let license = p["license"].as_str().unwrap_or("see the license file");
+        let place = p["repository"].as_str().unwrap_or_default();
+        list.push_str(&format!("{name}  {license}  {place}\n"));
+        let dir = Path::new(p["manifest_path"].as_str().unwrap_or_default())
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| {
+                let file = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_uppercase())
+                    .unwrap_or_default();
+                path.is_file()
+                    && ["LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"]
+                        .iter()
+                        .any(|start| file.starts_with(start))
+            })
+            .collect();
+        // Font licenses sit next to the fonts.
+        if let Ok(fonts) = fs::read_dir(dir.join("fonts")) {
+            files.extend(
+                fonts
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "txt")),
+            );
+        }
+        files.sort();
+        let before = texts.values().flatten().filter(|n| **n == name).count();
+        for file in files {
+            let text = fs::read_to_string(&file).unwrap_or_default();
+            let text = text.replace("\r\n", "\n").trim().to_string();
+            if !text.is_empty() {
+                texts.entry(text).or_default().push(name.clone());
+            }
+        }
+        // A crate shipped without its license file gets the standard text of its license.
+        if texts.values().flatten().filter(|n| **n == name).count() == before {
+            let authors = p["authors"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .filter(|a| !a.is_empty())
+                .unwrap_or_else(|| format!("the {} authors", p["name"].as_str().unwrap_or("")));
+            let mut standard = Vec::new();
+            if license.contains("MIT") {
+                standard.push(MIT.replace("{holders}", &authors));
+            }
+            if license.contains("Apache-2.0") {
+                standard.push(
+                    fs::read_to_string(root_license())
+                        .map_err(|e| e.to_string())?
+                        .replace("\r\n", "\n")
+                        .trim()
+                        .to_string(),
+                );
+            }
+            if license.contains("BSL-1.0") {
+                standard.push(BOOST.to_string());
+            }
+            if standard.is_empty() {
+                return Err(format!("{name}: no license text for {license}"));
+            }
+            for text in standard {
+                texts.entry(text).or_default().push(name.clone());
+            }
+        }
+    }
+    let rule = "=".repeat(78);
+    let mut out = format!(
+        "AI-DNS {} is built from these third-party components.\n\
+         Each is used under the license named after it; the texts follow.\n\n{list}",
+        version()
+    );
+    for (text, users) in texts {
+        let mut users = users;
+        users.dedup();
+        out.push_str(&format!(
+            "\n{rule}\n{}\n{rule}\n\n{text}\n",
+            users.join(", ")
+        ));
+    }
+    Ok(out)
+}
+
+fn write_notices(target: &str, folder: &Path) -> Result<PathBuf, String> {
+    let text = notices(target)?;
+    let file = folder.join(NOTICES);
+    fs::write(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
+    // cargo-deb and cargo-generate-rpm take it from the release folder of the target.
+    let built = repo_root().join("target").join(target).join("release");
+    fs::write(built.join(NOTICES), &text).map_err(|e| e.to_string())?;
+    Ok(file)
+}
+
+const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
+
+fn root_license() -> PathBuf {
+    repo_root().join("LICENSE")
+}
+
+const MIT: &str = "MIT License
+
+Copyright (c) {holders}
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the \"Software\"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.";
+
+const BOOST: &str = "Boost Software License - Version 1.0 - August 17th, 2003
+
+Permission is hereby granted, free of charge, to any person or organization
+obtaining a copy of the software and accompanying documentation covered by
+this license (the \"Software\") to use, reproduce, display, distribute,
+execute, and transmit the Software, and to prepare derivative works of the
+Software, and to permit third-parties to whom the Software is furnished to
+do so, all subject to the following:
+
+The copyright notices in the Software and this entire statement, including
+the above license grant, this restriction and the following disclaimer,
+must be included in all copies of the Software, in whole or in part, and
+all derivative works of the Software, unless such copies or derivative
+works are solely in the form of machine-executable object code generated by
+a source language processor.
+
+THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
+FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.";
 
 fn inno_compiler() -> Option<PathBuf> {
     [
@@ -629,8 +857,13 @@ fn main() -> ExitCode {
         "encrypt-picture" => encrypt_picture(std::env::args().nth(2).as_ref()),
         "dist" => dist(&std::env::args().skip(2).collect::<Vec<_>>()),
         "checksums" => checksums(),
+        "notices" => std::env::args()
+            .nth(2)
+            .ok_or_else(|| "usage: notices <target triple>".to_string())
+            .and_then(|target| notices(&target))
+            .map(|text| print!("{text}")),
         _ => Err(
-            "usage: cargo run -p xtask -- keygen | keygen-backup <file> | protect-key | sign-catalog [key file] | secret-keygen | encrypt-picture <file.webp> | dist [x64] [arm64] | checksums"
+            "usage: cargo run -p xtask -- keygen | keygen-backup <file> | protect-key | sign-catalog [key file] | secret-keygen | encrypt-picture <file.webp> | dist [x64] [arm64] | checksums | notices <target>"
                 .into(),
         ),
     };

@@ -509,6 +509,7 @@ Requires stable Rust. `cargo build --release -p ai-dns` builds `AI-DNS` and `ai-
 ## License / Лицензия
 
 - Код / Code: [Apache License 2.0](LICENSE)
+- Сторонние компоненты / Third-party components: их лицензии в файле `THIRD-PARTY-NOTICES.txt` рядом с программой и в настройках ("Лицензии сторонних компонентов") / their licenses are in `THIRD-PARTY-NOTICES.txt` next to the program and in the settings ("Third-party licenses")
 
 ---
 

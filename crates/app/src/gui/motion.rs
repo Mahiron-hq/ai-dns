@@ -1,8 +1,9 @@
-//! Motion: every change of state moves on a critically damped spring instead of jumping.
+//! Motion: every change of state moves on a spring instead of jumping.
 //!
 //! A spring can be retargeted at any moment and keeps its speed, so a move that is cut short
-//! turns smoothly. The window repaints only while something is still moving. When Windows has
-//! animations turned off, everything snaps to its place at once.
+//! turns smoothly. A frame that comes late moves the spring by one frame at most, so a pause
+//! slows a motion down instead of skipping it. The window repaints only while something is still
+//! moving. When Windows has animations turned off, everything snaps to its place at once.
 
 use eframe::egui::{self, Color32, Context, Id, LayerId, Pos2, Rect, Ui, UiBuilder};
 
@@ -14,6 +15,9 @@ pub const GENTLE: f32 = 0.5;
 
 const OFF: &str = "motion-off";
 const HOLD: &str = "motion-hold";
+
+/// The longest step one frame may take; the tests step a quarter second at a time.
+const MAX_STEP: f32 = if cfg!(test) { 1.0 } else { 1.0 / 30.0 };
 
 #[derive(Debug, Clone, Copy)]
 struct Spring {
@@ -32,6 +36,38 @@ fn settle(value: f32, velocity: f32, target: f32, dt: f32, response: f32) -> (f3
     let away = (away + push * dt) * decay;
     let velocity = (velocity - omega * dt * push) * decay;
     (target + away, velocity)
+}
+
+/// The closed form of a spring that swings past its target a little; `damping` below 1.
+fn swing(
+    value: f32,
+    velocity: f32,
+    target: f32,
+    dt: f32,
+    response: f32,
+    damping: f32,
+) -> (f32, f32) {
+    let omega = std::f32::consts::TAU / response.max(0.01);
+    let zeta = damping.clamp(0.05, 0.99);
+    let wave = omega * (1.0 - zeta * zeta).sqrt();
+    let away = value - target;
+    let decay = (-zeta * omega * dt).exp();
+    let (sin, cos) = (wave * dt).sin_cos();
+    let next = decay * (away * cos + (velocity + zeta * omega * away) / wave * sin);
+    let speed =
+        decay * (velocity * cos - (omega * omega * away + zeta * omega * velocity) / wave * sin);
+    (target + next, speed)
+}
+
+/// The time a frame may move a spring by.
+fn frame_step(elapsed: f32, resting: bool, limit: f32) -> f32 {
+    // A spring at rest starts now: the time the window stood idle is not motion.
+    let elapsed = if resting {
+        elapsed.min(1.0 / 60.0)
+    } else {
+        elapsed
+    };
+    elapsed.clamp(0.0, limit)
 }
 
 pub fn enabled(ctx: &Context) -> bool {
@@ -71,6 +107,19 @@ fn system_allows_motion() -> bool {
 
 /// Moves towards `target`. Something not drawn in the previous frame starts again at `start`.
 pub fn animate(ctx: &Context, id: Id, start: f32, target: f32, response: f32) -> f32 {
+    drive(ctx, id, start, target, response, 1.0).0
+}
+
+/// Like [`animate`], with a spring that swings a little past the target when `damping` is
+/// below 1; also returns the speed, in units per second.
+pub fn drive(
+    ctx: &Context,
+    id: Id,
+    start: f32,
+    target: f32,
+    response: f32,
+    damping: f32,
+) -> (f32, f32) {
     let (now, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
     let fresh = Spring {
         value: start,
@@ -86,14 +135,13 @@ pub fn animate(ctx: &Context, id: Id, start: f32, target: f32, response: f32) ->
         spring.value = target;
         spring.velocity = 0.0;
     } else {
-        // A spring at rest starts moving now, not when the previous frame was drawn: the window
-        // may have been idle for a while, and that pause must not count as motion.
-        let mut dt = (now - spring.time).max(0.0) as f32;
-        if spring.velocity == 0.0 {
-            dt = dt.min(1.0 / 60.0);
-        }
-        (spring.value, spring.velocity) =
-            settle(spring.value, spring.velocity, target, dt, response);
+        let elapsed = (now - spring.time) as f32;
+        let dt = frame_step(elapsed, spring.velocity == 0.0, MAX_STEP);
+        (spring.value, spring.velocity) = if damping >= 1.0 {
+            settle(spring.value, spring.velocity, target, dt, response)
+        } else {
+            swing(spring.value, spring.velocity, target, dt, response, damping)
+        };
         if (spring.value - target).abs() < 1e-3 && spring.velocity.abs() < 1e-2 {
             spring.value = target;
             spring.velocity = 0.0;
@@ -104,18 +152,12 @@ pub fn animate(ctx: &Context, id: Id, start: f32, target: f32, response: f32) ->
     spring.time = now;
     spring.pass = pass;
     ctx.data_mut(|d| d.insert_temp(id, spring));
-    spring.value
+    (spring.value, spring.velocity)
 }
 
 /// Moves towards `target`, starting where it already is.
 pub fn spring(ctx: &Context, id: Id, target: f32, response: f32) -> f32 {
     animate(ctx, id, target, target, response)
-}
-
-/// Goes from 0 to 1 when something shows up, unless the whole screen is just being entered.
-pub fn appear(ctx: &Context, id: Id) -> f32 {
-    let held = ctx.data(|d| d.get_temp::<u64>(Id::unique(HOLD))) == Some(ctx.cumulative_pass_nr());
-    animate(ctx, id, if held { 1.0 } else { 0.0 }, 1.0, SMOOTH)
 }
 
 /// A screen that slides in as a whole shows its parts at once instead of growing each of them.
@@ -215,14 +257,57 @@ pub fn reveal<R>(ui: &mut Ui, id: Id, share: f32, content: impl FnOnce(&mut Ui) 
     ui.data_mut(|d| d.insert_temp(id.with("height"), used.height()));
     let mut taken = used;
     taken.max.y = used.top() + used.height().min(shown);
+    // The gap after the content shrinks with it, or it would vanish in one step at the end.
+    let gap = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = gap * share.clamp(0.0, 1.0);
     ui.advance_cursor_after_rect(taken);
+    ui.spacing_mut().item_spacing.y = gap;
     result
 }
 
-/// Content that slides open when it first shows up.
-pub fn appearing<R>(ui: &mut Ui, id: Id, content: impl FnOnce(&mut Ui) -> R) -> R {
-    let share = appear(ui.ctx(), id);
-    reveal(ui, id, share, content)
+fn held(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(Id::unique(HOLD))) == Some(ctx.cumulative_pass_nr())
+}
+
+/// Content that slides open when `value` shows up and closed when it goes away, still showing
+/// the last value while it closes.
+pub fn lingering<T, R>(
+    ui: &mut Ui,
+    id: Id,
+    value: Option<T>,
+    content: impl FnOnce(&mut Ui, &T) -> R,
+) -> Option<R>
+where
+    T: Clone + Send + Sync + 'static,
+{
+    let kept = id.with("kept");
+    let open = value.is_some();
+    let start = if open && held(ui.ctx()) { 1.0 } else { 0.0 };
+    let share = animate(ui.ctx(), id, start, f32::from(u8::from(open)), SMOOTH);
+    let shown = match value {
+        Some(v) => {
+            ui.data_mut(|d| d.insert_temp(kept, v.clone()));
+            Some(v)
+        }
+        None if share > 0.0 => ui.data(|d| d.get_temp::<T>(kept)),
+        None => {
+            ui.data_mut(|d| d.remove::<T>(kept));
+            None
+        }
+    };
+    // While it closes it is still drawn, but what is clicked in it no longer counts.
+    let answer = shown.map(|v| reveal(ui, id, share, |ui| content(ui, &v)));
+    if open { answer } else { None }
+}
+
+/// How visible something that fades in and out is, 0 to 1.
+pub fn presence(ctx: &Context, id: Id, shown: bool) -> f32 {
+    let start = if shown && !held(ctx) {
+        0.0
+    } else {
+        f32::from(u8::from(shown))
+    };
+    animate(ctx, id, start, f32::from(u8::from(shown)), SMOOTH)
 }
 
 /// Content that slides open and closed; nothing is drawn once it is closed.
@@ -292,8 +377,47 @@ mod tests {
     fn everything_snaps_when_animations_are_off() {
         let ctx = Context::default();
         ctx.data_mut(|d| d.insert_temp(Id::unique(OFF), true));
-        assert_eq!(appear(&ctx, Id::unique("x")), 1.0);
+        assert_eq!(presence(&ctx, Id::unique("x"), true), 1.0);
         assert_eq!(spring(&ctx, Id::unique("y"), 0.5, SMOOTH), 0.5);
+    }
+
+    #[test]
+    fn a_late_frame_slows_the_motion_instead_of_skipping_it() {
+        assert_eq!(frame_step(0.5, false, 1.0 / 30.0), 1.0 / 30.0);
+        assert_eq!(frame_step(5.0, true, 1.0 / 30.0), 1.0 / 60.0);
+        assert_eq!(frame_step(0.01, false, 1.0 / 30.0), 0.01);
+        // At 60 frames a second no frame moves the knob more than a fifth of the way.
+        let (mut value, mut velocity) = (0.0_f32, 0.0_f32);
+        for _ in 0..120 {
+            let before = value;
+            (value, velocity) = settle(
+                value,
+                velocity,
+                1.0,
+                frame_step(0.5, velocity == 0.0, 1.0 / 30.0),
+                SMOOTH,
+            );
+            assert!((value - before).abs() < 0.2, "{before} -> {value}");
+        }
+    }
+
+    #[test]
+    fn a_swinging_spring_passes_the_target_once_and_settles() {
+        let (mut value, mut velocity) = (0.0_f32, 0.0_f32);
+        let mut highest: f32 = 0.0;
+        for _ in 0..240 {
+            (value, velocity) = swing(value, velocity, 1.0, 1.0 / 120.0, SMOOTH, 0.6);
+            highest = highest.max(value);
+        }
+        assert!(highest > 1.01 && highest < 1.2, "{highest}");
+        assert!((value - 1.0).abs() < 1e-3);
+        // The closed form matches small steps.
+        let (long, _) = swing(0.0, 0.0, 1.0, 0.2, SMOOTH, 0.6);
+        let (mut short, mut speed) = (0.0, 0.0);
+        for _ in 0..20 {
+            (short, speed) = swing(short, speed, 1.0, 0.01, SMOOTH, 0.6);
+        }
+        assert!((long - short).abs() < 1e-3);
     }
 
     #[test]

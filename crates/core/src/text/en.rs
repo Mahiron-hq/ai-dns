@@ -716,6 +716,31 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Mode.Preferred", "Preferred"),
     ("Gui.Mode.Off", "Not checked"),
     ("Gui.Settings.Saved", "Saved."),
+    ("Gui.Settings.Other", "Other"),
+    ("Gui.Settings.ReportBusy", "Building the archive…"),
+    ("Gui.Settings.Licenses", "Third-party licenses"),
+    (
+        "Gui.Settings.LicensesHint",
+        "The libraries AI-DNS is built from and their licenses.",
+    ),
+    (
+        "Gui.Settings.LicensesMissing",
+        "THIRD-PARTY-NOTICES.txt was not found next to the program.",
+    ),
+    ("Gui.Settings.Removed", "Removed: {0}."),
+    ("Gui.Settings.Undo", "Undo"),
+    ("Gui.Settings.PinnedHint", "for example, comss"),
+    (
+        "Gui.Settings.PinnedInvalid",
+        "A provider id has lowercase Latin letters, digits and hyphens.",
+    ),
+    ("Gui.Settings.LogDirHint", "default"),
+    (
+        "Gui.Settings.LogDirInvalid",
+        "Enter the full path of a folder.",
+    ),
+    ("Gui.Settings.ImportPlaceholder", "AI-DNS 1.x folder"),
+    ("Gui.Settings.Browse", "Browse…"),
     ("Gui.Settings.Back", "‹ Back"),
     ("Gui.Settings.Advanced", "Advanced"),
     (
