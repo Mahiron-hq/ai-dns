@@ -56,7 +56,9 @@ pub fn iso_time(seconds: u64) -> String {
 /// Running processes with their command lines.
 pub fn processes() -> Vec<ProcessInfo> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-    let mut system = System::new();
+    let Ok(mut system) = System::new() else {
+        return Vec::new();
+    };
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
