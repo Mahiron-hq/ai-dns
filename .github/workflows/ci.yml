@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,9 +28,7 @@ jobs:
             target
           key: windows-${{ hashFiles('Cargo.lock') }}
       - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy,llvm-tools-preview
-          rustup target add aarch64-pc-windows-msvc
+        run: rustup target add aarch64-pc-windows-msvc
       - name: Tools
         run: |
           if (-not (Get-Command cargo-llvm-cov -ErrorAction SilentlyContinue)) { cargo install cargo-llvm-cov --locked }
@@ -39,9 +40,9 @@ jobs:
       - name: Dependencies
         run: cargo deny check
       - name: Tests and coverage
-        run: |
-          cargo llvm-cov --workspace --locked --summary-only --fail-under-lines 90
-          cargo llvm-cov report -p aidns-core --summary-only --fail-under-lines 99
+        run: cargo llvm-cov --workspace --exclude xtask --locked --summary-only --fail-under-lines 92
+      - name: Core coverage
+        run: cargo llvm-cov report -p aidns-core --summary-only --fail-under-lines 99
       - name: Real Windows settings
         run: |
           $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
@@ -79,8 +80,6 @@ jobs:
           key: linux-${{ hashFiles('Cargo.lock') }}
       - name: System libraries
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
-      - name: Toolchain
-        run: rustup toolchain install stable --profile minimal --component clippy
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
@@ -91,3 +90,30 @@ jobs:
           sudo ./target/release/ai-dns-cli --language en --non-interactive status
           sudo ./target/release/ai-dns-cli --language en --non-interactive enable --dry-run || test $? -le 3
           sudo test ! -e /etc/systemd/resolved.conf.d/ai-dns.conf
+
+  audit:
+    name: Advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin
+          key: audit-tools
+      - name: cargo audit
+        run: |
+          if ! command -v cargo-audit >/dev/null; then cargo install cargo-audit --locked; fi
+          cargo audit --deny unsound --deny yanked
+
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+      - name: Check with the version in Cargo.toml
+        run: |
+          version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
+          rustup toolchain install "$version" --profile minimal
+          cargo "+$version" check --workspace --all-targets --locked

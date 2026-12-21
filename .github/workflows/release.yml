@@ -13,10 +13,34 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  AIDNS_SECRET_KEY: ${{ secrets.AIDNS_SECRET_KEY }}
 
 jobs:
+  ci:
+    name: CI passed for this commit
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$AIDNS_SECRET_KEY" ]; then echo "The AIDNS_SECRET_KEY secret is not set"; exit 1; fi
+          for attempt in $(seq 1 90); do
+            result=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --event push --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+            echo "CI: ${result:-not started}"
+            case "$result" in
+              "completed success") exit 0 ;;
+              completed*) exit 1 ;;
+            esac
+            sleep 60
+          done
+          exit 1
+
   windows:
     name: Windows ${{ matrix.arch }}
+    needs: ci
     runs-on: windows-2025
     permissions:
       contents: read
@@ -28,9 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+        run: rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
       - name: Build
         run: cargo run --locked -p xtask -- dist ${{ matrix.arch }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
@@ -47,6 +69,7 @@ jobs:
 
   linux:
     name: Linux ${{ matrix.arch }}
+    needs: ci
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -71,7 +94,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
       - name: Toolchain and packagers
         run: |
-          rustup toolchain install stable --profile minimal
           rustup target add ${{ matrix.target }}
           cargo install cargo-deb cargo-generate-rpm --locked
       - name: Build
