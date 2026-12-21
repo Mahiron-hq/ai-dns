@@ -137,7 +137,7 @@ pub fn run(
         reporter: &mut tee,
         interaction,
         bundled_catalog: config::BUNDLED_CATALOG,
-        catalog_key: config::CATALOG_KEY,
+        catalog_keys: config::catalog_keys(),
     };
     let mut verified = Vec::new();
     let (outcome, status) = match action {

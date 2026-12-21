@@ -833,7 +833,7 @@ mod tests {
                 reporter: &mut reporter,
                 interaction: answers,
                 bundled_catalog: b"",
-                catalog_key: [0; 32],
+                catalog_keys: vec![[0; 32]],
             };
             apply(&mut deps, found, ledger, false)
         };

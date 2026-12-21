@@ -655,7 +655,7 @@ mod tests {
                 reporter: &mut reporter,
                 interaction,
                 bundled_catalog: crate::flow::catalog::tests::BUNDLED,
-                catalog_key: crate::flow::tests_support::public_key(),
+                catalog_keys: vec![crate::flow::tests_support::public_key()],
             };
             f(&mut deps)
         };

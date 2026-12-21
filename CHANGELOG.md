@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   adapters where IPv6 is turned off.
 - The signed provider list carries a serial number and an expiry date; AI-DNS refuses a list
   older than one it has already seen and a list that has expired.
+- The provider list may also be signed with an offline backup key; the signing key file is
+  protected by a password.
 - Weekly CI run, Dependabot, an advisory check (`cargo audit`) and a check with the minimum Rust
   version; release builds start only after CI has passed for the same commit.
 

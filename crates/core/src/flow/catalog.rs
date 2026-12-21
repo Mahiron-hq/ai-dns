@@ -113,7 +113,7 @@ fn parse_feed(
 ) -> Result<Catalog, String> {
     let parsed = match feed.format {
         Format::SignedJson => {
-            catalog::verify_signature(content, signature.unwrap_or(""), &deps.catalog_key)
+            catalog::verify_signature_any(content, signature.unwrap_or(""), &deps.catalog_keys)
                 .map_err(|e| e.to_string())?;
             let parsed = catalog::parse_catalog(content, feed.id).map_err(|e| e.to_string())?;
             // A signed list stays valid forever, so an old one could be served again.

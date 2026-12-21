@@ -196,7 +196,7 @@ pub fn deps_with_bundle<R>(
         reporter: &mut reporter,
         interaction: &mut interaction,
         bundled_catalog: bundle,
-        catalog_key: public_key(),
+        catalog_keys: vec![public_key()],
     };
     f(&mut deps)
 }

@@ -869,7 +869,7 @@ pub(crate) mod tests {
             reporter: &mut reporter,
             interaction: &mut interaction,
             bundled_catalog: crate::flow::catalog::tests::BUNDLED,
-            catalog_key: crate::flow::tests_support::public_key(),
+            catalog_keys: vec![crate::flow::tests_support::public_key()],
         };
         search(&mut deps, &Settings::default(), options()).unwrap();
         for key in [
@@ -927,7 +927,7 @@ pub(crate) mod tests {
                 reporter: &mut reporter,
                 interaction,
                 bundled_catalog: crate::flow::catalog::tests::BUNDLED,
-                catalog_key: crate::flow::tests_support::public_key(),
+                catalog_keys: vec![crate::flow::tests_support::public_key()],
             };
             search(&mut deps, settings, options())
         };
@@ -1019,7 +1019,7 @@ pub(crate) mod tests {
                 reporter: &mut reporter,
                 interaction: &mut interaction,
                 bundled_catalog: b"{",
-                catalog_key: [0; 32],
+                catalog_keys: vec![[0; 32]],
             };
             (search(&mut deps, &Settings::default(), options()), 0)
         };
@@ -1221,7 +1221,7 @@ pub(crate) mod tests {
             reporter: &mut deps_reporter,
             interaction: &mut interaction,
             bundled_catalog: b"",
-            catalog_key: [0; 32],
+            catalog_keys: vec![[0; 32]],
         };
         let feeds = [Origin::Remote, Origin::Cache, Origin::StaleCache]
             .into_iter()

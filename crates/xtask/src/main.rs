@@ -1,7 +1,9 @@
 //! Maintainer tasks: `cargo run -p xtask -- <task>`.
 //!
 //! keygen        creates the catalog signing key in %USERPROFILE%\.ai-dns (or ~/.ai-dns) once
-//! sign-catalog  validates and signs catalog/providers.json and copies it for AI-DNS 1.x
+//! keygen-backup <file>  creates the offline backup signing key and adds it to catalog/signing-keys.txt
+//! protect-key   puts a password on an older catalog signing key file
+//! sign-catalog [key file]  validates and signs catalog/providers.json and copies it for AI-DNS 1.x
 //! secret-keygen creates the key of the hidden picture in %USERPROFILE%\.ai-dns (or ~/.ai-dns) once
 //! encrypt-picture <file.webp>  encrypts the hidden picture into crates/app/assets/cat.bin
 //! dist          builds the release files for this system into dist/ with SHA256SUMS.txt
@@ -106,20 +108,131 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
-fn load_key() -> Result<SigningKey, String> {
-    let path = key_path()?;
-    let text = fs::read_to_string(&path).map_err(|e| {
+const SEALED_KEY: &str = "aidns-key-1";
+/// scrypt cost: 2^17 rounds, about 128 MiB.
+const KEY_LOG_N: u8 = 17;
+const MIN_PASSWORD: usize = 12;
+
+fn password_key(password: &str, salt: &[u8], log_n: u8) -> Result<[u8; 32], String> {
+    let params = scrypt::Params::new(log_n, 8, 1).map_err(|e| e.to_string())?;
+    let mut key = [0u8; 32];
+    scrypt::scrypt(password.as_bytes(), salt, &params, &mut key).map_err(|e| e.to_string())?;
+    Ok(key)
+}
+
+/// The key file text: format, scrypt cost, salt, nonce and the sealed seed.
+fn seal_seed(seed: &[u8; 32], password: &str, log_n: u8) -> Result<String, String> {
+    use chacha20poly1305::aead::Aead;
+    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+    let mut salt = [0u8; 16];
+    let mut nonce = [0u8; 24];
+    getrandom::fill(&mut salt).map_err(|e| e.to_string())?;
+    getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+    let key = password_key(password, &salt, log_n)?;
+    let sealed = XChaCha20Poly1305::new(&key.into())
+        .encrypt(&XNonce::from(nonce), seed.as_slice())
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{SEALED_KEY} {log_n} {} {} {}\n",
+        B64.encode(salt),
+        B64.encode(nonce),
+        B64.encode(sealed)
+    ))
+}
+
+fn open_seed(text: &str, password: &str) -> Result<[u8; 32], String> {
+    use chacha20poly1305::aead::Aead;
+    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    let [SEALED_KEY, log_n, salt, nonce, sealed] = parts[..] else {
+        return Err("the key file is damaged".into());
+    };
+    let log_n: u8 = log_n.parse().map_err(|_| "the key file is damaged")?;
+    let decode = |s: &str| {
+        B64.decode(s)
+            .map_err(|_| "the key file is damaged".to_string())
+    };
+    let nonce: [u8; 24] = decode(nonce)?
+        .try_into()
+        .map_err(|_| "the key file is damaged")?;
+    let key = password_key(password, &decode(salt)?, log_n)?;
+    let seed = XChaCha20Poly1305::new(&key.into())
+        .decrypt(&XNonce::from(nonce), decode(sealed)?.as_slice())
+        .map_err(|_| "wrong password or damaged key file")?;
+    seed.try_into()
+        .map_err(|_| "the key file must hold 32 bytes".into())
+}
+
+fn plain_seed(text: &str) -> Result<[u8; 32], String> {
+    B64.decode(text.trim())
+        .map_err(|e| e.to_string())?
+        .try_into()
+        .map_err(|_| "the key file must hold 32 bytes".into())
+}
+
+fn ask_password(prompt: &str) -> Result<String, String> {
+    rpassword::prompt_password(prompt).map_err(|e| e.to_string())
+}
+
+fn ask_new_password() -> Result<String, String> {
+    let password = ask_password("New password for the key: ")?;
+    if password.chars().count() < MIN_PASSWORD {
+        return Err(format!(
+            "the password needs at least {MIN_PASSWORD} characters"
+        ));
+    }
+    if ask_password("Repeat the password: ")? != password {
+        return Err("the passwords differ".into());
+    }
+    Ok(password)
+}
+
+/// Writes a new file only: an existing key is never replaced.
+fn write_new_key(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{} already exists; it is never overwritten", path.display())
+        } else {
+            format!("{}: {e}", path.display())
+        }
+    })?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn signing_keys_path() -> PathBuf {
+    repo_root().join("catalog").join("signing-keys.txt")
+}
+
+fn load_key(path: &Path) -> Result<SigningKey, String> {
+    let text = fs::read_to_string(path).map_err(|e| {
         format!(
             "{}: {e}; run `cargo run -p xtask -- keygen` first",
             path.display()
         )
     })?;
-    let seed: [u8; 32] = B64
-        .decode(text.trim())
-        .map_err(|e| e.to_string())?
-        .try_into()
-        .map_err(|_| "the key file must hold 32 bytes")?;
-    Ok(SigningKey::from_bytes(&seed))
+    if !text.starts_with(SEALED_KEY) {
+        return Err(format!(
+            "{} has no password; run `cargo run -p xtask -- protect-key` first",
+            path.display()
+        ));
+    }
+    let password = ask_password(&format!("Password for {}: ", path.display()))?;
+    Ok(SigningKey::from_bytes(&open_seed(&text, &password)?))
+}
+
+fn new_seed() -> Result<[u8; 32], String> {
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
+    Ok(seed)
 }
 
 fn keygen() -> Result<(), String> {
@@ -130,21 +243,57 @@ fn keygen() -> Result<(), String> {
             path.display()
         ));
     }
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&path, format!("{}\n", B64.encode(seed))).map_err(|e| e.to_string())?;
+    let seed = new_seed()?;
+    write_new_key(&path, &seal_seed(&seed, &ask_new_password()?, KEY_LOG_N)?)?;
     let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
     println!(
-        "Key written to {}. Back it up; anyone with it can sign provider lists.",
+        "Key written to {}. Back it up; with its password anyone can sign provider lists.",
         path.display()
     );
     println!(
-        "Public key for crates/app/src/config.rs: {}",
+        "Public key for catalog/signing-keys.txt: {}",
         B64.encode(public)
     );
+    Ok(())
+}
+
+fn keygen_backup(file: Option<&String>) -> Result<(), String> {
+    let file = file.ok_or("usage: cargo run -p xtask -- keygen-backup <file>")?;
+    let path = Path::new(file);
+    let seed = new_seed()?;
+    write_new_key(path, &seal_seed(&seed, &ask_new_password()?, KEY_LOG_N)?)?;
+    let public = B64.encode(SigningKey::from_bytes(&seed).verifying_key().to_bytes());
+    let list = signing_keys_path();
+    let mut keys = fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+    if !keys.ends_with('\n') {
+        keys.push('\n');
+    }
+    keys.push_str(&public);
+    keys.push('\n');
+    fs::write(&list, keys).map_err(|e| format!("{}: {e}", list.display()))?;
+    println!(
+        "Backup key written to {}; its public key {public} was added to catalog/signing-keys.txt.",
+        path.display()
+    );
+    println!(
+        "Keep the file offline (a USB stick or a password manager) and remove it from this computer."
+    );
+    Ok(())
+}
+
+fn protect_key() -> Result<(), String> {
+    let path = key_path()?;
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if text.starts_with(SEALED_KEY) {
+        return Err(format!("{} already has a password", path.display()));
+    }
+    let seed = plain_seed(&text)?;
+    let sealed = seal_seed(&seed, &ask_new_password()?, KEY_LOG_N)?;
+    let temporary = path.with_extension("key.new");
+    let _ = fs::remove_file(&temporary);
+    write_new_key(&temporary, &sealed)?;
+    fs::rename(&temporary, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("{} now needs the password.", path.display());
     Ok(())
 }
 
@@ -183,7 +332,11 @@ fn stamp_catalog(text: &str, now: u64) -> Result<String, String> {
     Ok(out)
 }
 
-fn sign_catalog() -> Result<(), String> {
+fn sign_catalog(key_file: Option<&String>) -> Result<(), String> {
+    let key_file = match key_file {
+        Some(file) => PathBuf::from(file),
+        None => key_path()?,
+    };
     let root = repo_root();
     let catalog = root.join("catalog").join("providers.json");
     let text = fs::read_to_string(&catalog).map_err(|e| format!("{}: {e}", catalog.display()))?;
@@ -200,7 +353,18 @@ fn sign_catalog() -> Result<(), String> {
             parsed.issues.join("\n")
         ));
     }
-    let key = load_key()?;
+    let key = load_key(&key_file)?;
+    let public = key.verifying_key().to_bytes();
+    if !aidns_core::catalog::public_keys(
+        &fs::read_to_string(signing_keys_path()).map_err(|e| e.to_string())?,
+    )
+    .contains(&public)
+    {
+        return Err(format!(
+            "the key {} is not in catalog/signing-keys.txt",
+            B64.encode(public)
+        ));
+    }
     let signature = B64.encode(key.sign(&content).to_bytes());
     fs::write(
         root.join("catalog").join("providers.json.sig"),
@@ -445,13 +609,15 @@ fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
     let result = match task.as_str() {
         "keygen" => keygen(),
-        "sign-catalog" => sign_catalog(),
+        "keygen-backup" => keygen_backup(std::env::args().nth(2).as_ref()),
+        "protect-key" => protect_key(),
+        "sign-catalog" => sign_catalog(std::env::args().nth(2).as_ref()),
         "secret-keygen" => secret_keygen(),
         "encrypt-picture" => encrypt_picture(std::env::args().nth(2).as_ref()),
         "dist" => dist(&std::env::args().skip(2).collect::<Vec<_>>()),
         "checksums" => checksums(),
         _ => Err(
-            "usage: cargo run -p xtask -- keygen | sign-catalog | secret-keygen | encrypt-picture <file.webp> | dist [x64] [arm64] | checksums"
+            "usage: cargo run -p xtask -- keygen | keygen-backup <file> | protect-key | sign-catalog [key file] | secret-keygen | encrypt-picture <file.webp> | dist [x64] [arm64] | checksums"
                 .into(),
         ),
     };
@@ -479,5 +645,19 @@ mod tests {
         assert!(twice.contains("\"serial\": 2,") && !twice.contains("\"serial\": 1,"));
         assert_eq!(twice.matches("expires").count(), 1);
         assert!(super::stamp_catalog("{}", day).is_err());
+    }
+
+    #[test]
+    fn a_sealed_key_opens_only_with_its_password() {
+        let seed = [9u8; 32];
+        let text = super::seal_seed(&seed, "correct horse battery", 4).unwrap();
+        assert!(text.starts_with("aidns-key-1 4 "));
+        assert_eq!(super::open_seed(&text, "correct horse battery"), Ok(seed));
+        assert!(super::open_seed(&text, "wrong horse battery").is_err());
+        assert!(super::open_seed("aidns-key-1 4 AAAA", "x").is_err());
+        let other = super::seal_seed(&seed, "correct horse battery", 4).unwrap();
+        assert_ne!(text, other);
+        let plain = base64::Engine::encode(&super::B64, seed);
+        assert_eq!(super::plain_seed(&format!("{plain}\n")), Ok(seed));
     }
 }

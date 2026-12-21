@@ -144,8 +144,8 @@ pub struct Deps<'a> {
     pub interaction: &'a mut dyn Interaction,
     /// The bundled providers.json.
     pub bundled_catalog: &'a [u8],
-    /// The key the remote catalog must be signed with.
-    pub catalog_key: [u8; 32],
+    /// The keys the remote catalog may be signed with.
+    pub catalog_keys: Vec<[u8; 32]>,
 }
 
 impl Deps<'_> {

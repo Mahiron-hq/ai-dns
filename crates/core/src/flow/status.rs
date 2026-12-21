@@ -394,7 +394,7 @@ mod tests {
                     reporter: &mut reporter,
                     interaction: &mut interaction,
                     bundled_catalog: crate::flow::catalog::tests::BUNDLED,
-                    catalog_key: crate::flow::tests_support::public_key(),
+                    catalog_keys: vec![crate::flow::tests_support::public_key()],
                 };
                 status(&mut deps, &Settings::default(), Ok(ledger))
             };
@@ -577,7 +577,7 @@ mod tests {
                 reporter: &mut reporter,
                 interaction: &mut interaction,
                 bundled_catalog: b"",
-                catalog_key: [0; 32],
+                catalog_keys: vec![[0; 32]],
             };
             status(&mut deps, &settings, Ok(&Ledger::new("PC", "now")))
         };

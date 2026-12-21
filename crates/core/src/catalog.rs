@@ -411,6 +411,35 @@ pub fn verify_signature(
         .map_err(|_| CatalogError::Signature)
 }
 
+/// Reads Ed25519 public keys written in base64, one per line; wrong lines are skipped.
+pub fn public_keys(text: &str) -> Vec<[u8; 32]> {
+    text.lines()
+        .filter_map(|line| {
+            base64::engine::general_purpose::STANDARD
+                .decode(line.trim())
+                .ok()?
+                .try_into()
+                .ok()
+        })
+        .collect()
+}
+
+/// Checks a signature against several keys: any one of them is enough.
+pub fn verify_signature_any(
+    document: &[u8],
+    signature_b64: &str,
+    public_keys: &[[u8; 32]],
+) -> Result<(), CatalogError> {
+    if public_keys
+        .iter()
+        .any(|key| verify_signature(document, signature_b64, key).is_ok())
+    {
+        Ok(())
+    } else {
+        Err(CatalogError::Signature)
+    }
+}
+
 /// Whether a cached feed may be used and whether it should be downloaded again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheState {
@@ -629,6 +658,21 @@ mod tests {
             verify_signature(doc, &sig, &[0xFF; 32]),
             Err(CatalogError::Signature)
         );
+        let other = SigningKey::from_bytes(&[8u8; 32])
+            .verifying_key()
+            .to_bytes();
+        assert_eq!(verify_signature_any(doc, &sig, &[other, public]), Ok(()));
+        assert_eq!(
+            verify_signature_any(doc, &sig, &[other]),
+            Err(CatalogError::Signature)
+        );
+        assert_eq!(
+            verify_signature_any(doc, &sig, &[]),
+            Err(CatalogError::Signature)
+        );
+        let b64 = |k: &[u8]| base64::engine::general_purpose::STANDARD.encode(k);
+        let text = format!("{}\r\n\nAAAA\n {} \n", b64(&public), b64(&other));
+        assert_eq!(public_keys(&text), vec![public, other]);
     }
 
     #[test]
