@@ -84,8 +84,10 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 
 **Windows.** Скачайте `ai-dns-<версия>-windows-x64-setup.exe` (или `-arm64-setup.exe` для
 компьютеров на ARM) из [раздела релизов](https://github.com/Mahiron-hq/ai-dns/releases) и
-запустите. Без установки: архив `ai-dns-<версия>-windows-x64.zip`, распакуйте и запустите
-`AI-DNS.exe`.
+запустите. Установщик предлагает ярлыки, добавление команды `ai-dns` в `PATH` (включено) и
+запуск вместе с Windows (выключено). Тихая установка:
+`ai-dns-<версия>-windows-x64-setup.exe /SILENT /TASKS="startmenuicon,addtopath,autostart"`.
+Без установки: архив `ai-dns-<версия>-windows-x64.zip`, распакуйте и запустите `AI-DNS.exe`.
 
 **Linux.** Пакеты `.deb` (Ubuntu, Debian, Mint) и `.rpm` (Fedora) ставятся обычным способом,
 например `sudo apt install ./ai-dns-<версия>-linux-x64.deb`. Для остальных систем есть архив
@@ -145,9 +147,10 @@ AI-сервисами, открытую страницу достаточно о
 стоят «по возможности»; Microsoft Copilot и Grok не проверяются, пока вы их не включите.
 
 **Командная строка** (`ai-dns` в установленной версии для Windows и в Linux; в переносном архиве
-для Windows – `ai-dns-cli.exe`). Установщик кладёт команду `ai-dns.exe` в подпапку `bin` и
-добавляет её в системный `PATH`, поэтому после установки `ai-dns` работает в любой консоли; при
-удалении запись убирается:
+для Windows – `ai-dns-cli.exe`). Установщик кладёт команду `ai-dns.exe` в подпапку `bin` и, если
+отмечен этот пункт, добавляет её в системный `PATH`, чтобы `ai-dns` работал в любой консоли; при
+удалении запись убирается. Без команды `ai-dns` показывает краткую справку, `ai-dns --help` – все
+команды и параметры:
 
 <div align="center">
 
@@ -243,7 +246,7 @@ Gemini помечается как «скорее всего работает»,
 их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
 
 **Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
-Windows или пакетный менеджер. Удаление само выполняет выключение (в Windows, если оно не удалось, удаление останавливается; в Linux пакет удаляется, а запись изменений и копия `ai-dns` остаются в `/var/lib/ai-dns`, чтобы закончить откат командой `sudo /var/lib/ai-dns/ai-dns disable`), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, удалять ли настройки и журналы. Ярлык «Удалить AI-DNS» лежит и в папке установки.
+Windows или пакетный менеджер. Удаление само выполняет выключение (в Windows, если оно не удалось, удаление останавливается; в Linux пакет удаляется, а запись изменений и копия `ai-dns` остаются в `/var/lib/ai-dns`, чтобы закончить откат командой `sudo /var/lib/ai-dns/ai-dns disable`), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, удалять ли настройки и журналы (по умолчанию они остаются).
 
 ### Благодарности
 
@@ -317,6 +320,9 @@ programs changed.
 
 **Windows.** Download `ai-dns-<version>-windows-x64-setup.exe` (or `-arm64-setup.exe` for ARM
 computers) from the [releases page](https://github.com/Mahiron-hq/ai-dns/releases) and run it.
+Setup offers shortcuts, adding the `ai-dns` command to `PATH` (on) and starting with Windows
+(off). Silent install:
+`ai-dns-<version>-windows-x64-setup.exe /SILENT /TASKS="startmenuicon,addtopath,autostart"`.
 Portable: unpack `ai-dns-<version>-windows-x64.zip` and run `AI-DNS.exe`.
 
 **Linux.** Install the `.deb` (Ubuntu, Debian, Mint) or `.rpm` (Fedora) package as usual, for
@@ -378,9 +384,10 @@ Claude are required; GitHub Copilot and Cursor are preferred; Microsoft Copilot 
 checked until you turn them on.
 
 **Command line** (`ai-dns` in the installed Windows version and on Linux; `ai-dns-cli.exe` in the
-portable Windows archive). The installer puts `ai-dns.exe` in its `bin` folder and adds that
-folder to the system `PATH`, so after installation `ai-dns` works in any console, and it removes
-that entry on uninstall:
+portable Windows archive). The installer puts `ai-dns.exe` in its `bin` folder and, when that
+option is ticked, adds the folder to the system `PATH` so `ai-dns` works in any console; uninstall
+removes the entry. Without a command `ai-dns` prints a short help, `ai-dns --help` lists all
+commands and options:
 
 | Command | What it does |
 |---|---|
@@ -471,8 +478,8 @@ the browser completely, including its background processes, and then press "Find
 
 **How do I remove it completely?** Press "Turn off", then uninstall the program in Windows "Apps"
 or with your package manager. Uninstalling turns AI-DNS off by itself (on Windows it stops if that fails; on Linux the package is removed, and the change record and a copy of `ai-dns` stay in `/var/lib/ai-dns` to finish with `sudo /var/lib/ai-dns/ai-dns disable`), removes the icon,
-autostart, the check timer and the `PATH` entry, and asks whether to delete settings and logs. An "Uninstall AI-DNS"
-shortcut is also in the install folder.
+autostart, the check timer and the `PATH` entry, and asks whether to delete settings and logs (by
+default they stay).
 
 ### Thanks
 
