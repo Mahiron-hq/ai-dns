@@ -4,6 +4,49 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-21
+
+### Added
+
+- Linux: the window turns AI-DNS on and off and saves settings through `pkexec` (polkit asks for
+  the administrator password); the packages install the polkit action.
+- The confirmation before a change lists the switched-off DNS-over-HTTPS in browsers and the
+  adapters where IPv6 is turned off.
+- The signed provider list carries a serial number and an expiry date; AI-DNS refuses a list
+  older than one it has already seen and a list that has expired.
+- Weekly CI run, Dependabot, an advisory check (`cargo audit`) and a check with the minimum Rust
+  version; release builds start only after CI has passed for the same commit.
+
+### Changed
+
+- egui 0.38, windows 0.101, ed25519-dalek 3 and other dependencies updated; the minimum Rust
+  version is 1.95, the toolchain is pinned in `rust-toolchain.toml`.
+- While AI-DNS is off, a service that answers through an unfamiliar address is shown as "the site
+  answers" instead of "works through the proxy".
+- Muted text and control outlines have more contrast.
+- The hidden picture is 2048 px, decoded in the background, and encrypted with XChaCha20-Poly1305;
+  its key is no longer in the repository.
+- Windows folders come from the system instead of environment variables.
+
+### Fixed
+
+- Linux: a linked `/etc/resolv.conf` is restored as the link; before, rollback left no file and
+  names stopped resolving.
+- Linux: files keep their permissions under a strict umask (`resolv.conf` became readable by root
+  only).
+- `disable` works without trusted certificates in the system.
+- Empty browser policy folders created by AI-DNS are removed on rollback.
+- Linux: the timer runs AI-DNS only from a folder that only root can change, and the unit file
+  quotes the path.
+- Linux: when package removal cannot roll back, the rollback record and a copy of the program
+  stay in `/var/lib/ai-dns` with instructions; the packages depend on the libraries the window
+  needs.
+- Windows: the lock that keeps one action at a time can no longer be taken by a program without
+  administrator rights.
+- DNS answers follow the CNAME chain of the question only; NXDOMAIN and REFUSED are told apart.
+- Browsers are asked to restart when old IPv6 connections cannot be closed.
+- Personal names are removed from reports in any letter case.
+
 ## [2.0.0] - 2026-12-15
 
 AI-DNS is rewritten in Rust and now runs on Windows and Linux. The idea of a Linux version first
@@ -216,6 +259,7 @@ Linux version in 2.0 is written from scratch, building on the experience of that
 Machines enabled by earlier versions can be rolled back by 0.9.0: the backup format is read as
 before. IPv6 that earlier versions left disabled is reported, and `-EnableIPv6` turns it back on.
 
+[2.1.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v2.1.0
 [2.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v2.0.0
 [1.0.1]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v1.0.1
 [1.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v1.0.0
