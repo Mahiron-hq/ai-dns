@@ -2,6 +2,7 @@
 //! cmdlets for DNS servers, IPv6 bindings, NRPT and DNS-over-HTTPS.
 
 mod native;
+pub mod paths;
 mod powershell;
 pub use powershell::release;
 
@@ -101,12 +102,8 @@ fn strings(value: &Value) -> Vec<String> {
 
 impl WindowsPlatform {
     pub fn new() -> WindowsPlatform {
-        let program_data = std::env::var_os("ProgramData")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("C:\\ProgramData"));
-        let system_root = std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+        let program_data = paths::program_data();
+        let system_root = paths::windows_dir();
         WindowsPlatform {
             program_data,
             system_root,

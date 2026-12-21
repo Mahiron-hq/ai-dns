@@ -141,7 +141,10 @@ fn visuals(p: Palette) -> Visuals {
 }
 
 pub fn apply_style(ctx: &egui::Context) {
-    let folder = std::env::var_os("WINDIR").map(|w| std::path::PathBuf::from(w).join("Fonts"));
+    #[cfg(windows)]
+    let folder = Some(aidns_system::windows::paths::windows_dir().join("Fonts"));
+    #[cfg(not(windows))]
+    let folder = None;
     ctx.set_fonts(typefaces(folder));
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SEMIBOLD), true));
     ctx.set_visuals_of(Theme::Dark, visuals(DARK));

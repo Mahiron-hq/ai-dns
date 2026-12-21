@@ -25,8 +25,11 @@ windows-sys = { version = "0.101", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_System_GroupPolicy",
+    "Win32_System_Com",
     "Win32_System_Services",
+    "Win32_System_SystemInformation",
     "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
 ] }
 
 [dev-dependencies]

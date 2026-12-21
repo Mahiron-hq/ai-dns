@@ -58,16 +58,24 @@ pub fn is_protected(exe: &Path, roots: &[PathBuf]) -> bool {
 }
 
 fn program_folders() -> Vec<PathBuf> {
-    ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .collect()
+    #[cfg(windows)]
+    return aidns_system::windows::paths::program_files();
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 fn schtasks(args: &[&str]) -> Result<aidns_system::exec::Output, String> {
-    aidns_system::exec::run("schtasks", args, None, std::time::Duration::from_secs(30))
-        .map_err(|e| e.to_string())
+    #[cfg(windows)]
+    let program = aidns_system::windows::paths::windows_dir().join("System32\\schtasks.exe");
+    #[cfg(not(windows))]
+    let program = PathBuf::from("schtasks");
+    aidns_system::exec::run(
+        &program.to_string_lossy(),
+        args,
+        None,
+        std::time::Duration::from_secs(30),
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn exists(name: &str) -> bool {

@@ -68,8 +68,10 @@ fn encoded(prelude: &str) -> String {
 }
 
 fn powershell() -> String {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-    format!("{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    super::paths::windows_dir()
+        .join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+        .to_string_lossy()
+        .into_owned()
 }
 
 const LIMIT: Duration = Duration::from_secs(60);
