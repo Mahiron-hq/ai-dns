@@ -43,12 +43,17 @@ pub(crate) fn programs(deps: &mut Deps, services: &[Service], before: &[IpAddr],
         deps.platform.drop_connections(&stale)
     };
     let open = crate::environment::running_browsers(&deps.platform.processes().unwrap_or_default());
+    // Windows can close only IPv4 connections; IPv6 ones stay until the browser restarts.
+    let ipv6_left = deps.platform.capabilities().kind == crate::platform::PlatformKind::Windows
+        && stale.iter().any(IpAddr::is_ipv6);
     match closed {
         Ok(count) => {
             deps.trace(format!(
                 "old addresses {stale:?}, connections closed: {count}"
             ));
-            if !open.is_empty() {
+            if !open.is_empty() && ipv6_left {
+                deps.warn("Common.RestartBrowsers", &[open.join(", ")]);
+            } else if !open.is_empty() {
                 deps.note("Common.BrowsersRefreshed", &[]);
             }
         }

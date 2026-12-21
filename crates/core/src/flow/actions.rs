@@ -741,6 +741,29 @@ mod tests {
     }
 
     #[test]
+    fn old_ipv6_connections_need_a_browser_restart() {
+        let (platform, net) = working_world();
+        browser(&platform);
+        net.resolve("chatgpt.com", &["2a00::1"]);
+        net.page("9.2.2.2", "chatgpt.com", "/cdn-cgi/trace", 200, "loc=DE");
+        net.page("9.2.2.2", "chatgpt.com", "/", 200, "<html>");
+        *net.system_then.borrow_mut() = Some(addresses(&[
+            ("chatgpt.com", "9.2.2.2"),
+            ("claude.ai", "9.1.1.2"),
+        ]));
+        let mut state = load_settings(&platform);
+        let (_, reporter) = with(&platform, &net, &mut Unattended::default(), |d| {
+            enable(d, &mut state, opts())
+        });
+        assert!(
+            reporter.has("Common.RestartBrowsers"),
+            "{:?}",
+            reporter.events
+        );
+        assert!(!reporter.has("Common.BrowsersRefreshed"));
+    }
+
+    #[test]
     fn a_service_that_is_not_ready_at_once_gets_a_second_check() {
         let (platform, net) = working_world();
         let mut state = load_settings(&platform);
