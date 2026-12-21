@@ -415,6 +415,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Verdict.AnthropicRegion", "Anthropic: region closed"),
     ("Verdict.NotProxiedStatus", "not proxied, HTTP {0}"),
     ("Verdict.Direct", "reachable directly"),
+    ("Verdict.SiteAnswers", "the site answers"),
     ("Verdict.BlockedStatus", "blocked, HTTP {0}"),
     ("ProbeError.None", "no error"),
     ("ProbeError.Timeout", "timed out"),

@@ -241,6 +241,7 @@ mod tests {
             "NotProxiedStatus",
             "Direct",
             "BlockedStatus",
+            "SiteAnswers",
         ] {
             missing.extend(
                 template(Lang::En, &format!("Verdict.{reason}"))

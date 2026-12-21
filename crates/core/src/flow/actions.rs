@@ -193,7 +193,7 @@ fn already_working(
     }
     deps.step("Step.AlreadyOn");
     let intercepted = deps.network.dns_intercepted();
-    let (statuses, _) = check_services(deps, &state.settings.service_table(), intercepted);
+    let (statuses, _) = check_services(deps, &state.settings.service_table(), intercepted, true);
     let broken = statuses
         .iter()
         .filter(|s| s.mode == Mode::Required && !s.verdict.ok)
@@ -213,7 +213,7 @@ const SETTLE: std::time::Duration = std::time::Duration::from_secs(if cfg!(test)
 
 /// The check after applying; what did not open at once gets one more try.
 fn verify(deps: &mut Deps, services: &[Service], intercepted: bool) -> Vec<ServiceStatus> {
-    let (mut statuses, _) = check_services(deps, services, intercepted);
+    let (mut statuses, _) = check_services(deps, services, intercepted, true);
     let failed: Vec<Service> = services
         .iter()
         .filter(|s| statuses.iter().any(|st| st.id == s.id && !st.verdict.ok))
@@ -223,7 +223,7 @@ fn verify(deps: &mut Deps, services: &[Service], intercepted: bool) -> Vec<Servi
         return statuses;
     }
     std::thread::sleep(SETTLE);
-    let (again, _) = check_services(deps, &failed, intercepted);
+    let (again, _) = check_services(deps, &failed, intercepted, true);
     for st in &mut statuses {
         if let Some(better) = again.iter().find(|a| a.id == st.id && a.verdict.ok) {
             st.clone_from(better);

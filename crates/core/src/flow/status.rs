@@ -93,11 +93,13 @@ pub fn system_answer(result: &Result<Vec<IpAddr>, String>) -> DnsResult {
     }
 }
 
-/// Checks every service through the system resolver, as applications see it.
+/// Checks every service through the system resolver, as applications see it. `on`: AI-DNS is
+/// applied, so an unfamiliar address is the smart DNS proxy.
 pub fn check_services(
     deps: &mut Deps,
     services: &[Service],
     intercepted: bool,
+    on: bool,
 ) -> (Vec<ServiceStatus>, Context) {
     let probed_services: Vec<Service> = probed(services).into_iter().cloned().collect();
     let mut domains: Vec<String> = probed_services.iter().map(|s| s.domain.clone()).collect();
@@ -149,11 +151,17 @@ pub fn check_services(
     let statuses = services
         .iter()
         .filter(|s| s.mode != Mode::Off)
-        .map(|svc| ServiceStatus {
-            id: svc.id.clone(),
-            name: svc.name.clone(),
-            mode: svc.mode,
-            verdict: evaluate::judge(svc, &dns, &context, 0),
+        .map(|svc| {
+            let mut verdict = evaluate::judge(svc, &dns, &context, 0);
+            if !on && verdict.reason == evaluate::Reason::Proxied {
+                verdict.reason = evaluate::Reason::SiteAnswers;
+            }
+            ServiceStatus {
+                id: svc.id.clone(),
+                name: svc.name.clone(),
+                mode: svc.mode,
+                verdict,
+            }
         })
         .collect();
     (statuses, context)
@@ -287,7 +295,8 @@ pub fn status(
     }
 
     deps.step("Step.StatusCheck");
-    let (statuses, _) = check_services(deps, &services, intercepted);
+    let on = ledger.is_ok_and(|l| l.applied.is_some());
+    let (statuses, _) = check_services(deps, &services, intercepted, on);
     let mut required_failing = 0;
     for st in &statuses {
         let args = vec![
@@ -493,6 +502,35 @@ mod tests {
             status(d, &Settings::default(), Ok(&Ledger::new("PC", "now")))
         });
         assert!(st.applied.is_none() && !st.adapters[0].smart);
+    }
+
+    #[test]
+    fn an_unfamiliar_address_means_a_proxy_only_while_on() {
+        let (platform, net) = world();
+        net.resolve("claude.com", &["9.1.1.9"]);
+        net.page("9.1.1.9", "claude.com", "/cdn-cgi/trace", 404, "");
+        net.page("9.1.1.9", "claude.com", "/", 200, "<html>");
+        let mut on = Ledger::new("PC", "now");
+        on.applied = Some(Applied {
+            time: "t".into(),
+            mode: "split".into(),
+            servers: vec![ip("8.8.1.1")],
+            provider: "Alpha".into(),
+        });
+        let reason = |ledger: &Ledger| {
+            let st = deps_with(&platform, &net, |d| {
+                status(d, &Settings::default(), Ok(ledger))
+            });
+            st.services
+                .iter()
+                .find(|s| s.id == "code-site")
+                .map(|s| s.verdict.reason)
+        };
+        assert_eq!(reason(&on), Some(evaluate::Reason::Proxied));
+        assert_eq!(
+            reason(&Ledger::new("PC", "now")),
+            Some(evaluate::Reason::SiteAnswers)
+        );
     }
 
     #[test]

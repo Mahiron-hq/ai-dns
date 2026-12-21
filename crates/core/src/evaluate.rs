@@ -48,6 +48,8 @@ pub enum Reason {
     NotProxiedStatus,
     Direct,
     BlockedStatus,
+    /// The site works; with AI-DNS off, an unfamiliar address says nothing about a proxy.
+    SiteAnswers,
 }
 
 impl Reason {
