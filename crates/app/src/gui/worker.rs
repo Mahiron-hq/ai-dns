@@ -193,6 +193,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_status_run_reports_and_finishes() {
+        let _turn = crate::runner::TEST_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let options = Options {
+            now: aidns_system::unix_now(),
+            ..Options::default()
+        };
+        let job = start(Action::Status, options, Lang::En, Box::new(|| {}));
+        assert_eq!(job.action, Action::Status);
+        let mut events = 0;
+        loop {
+            match job
+                .receiver
+                .recv_timeout(std::time::Duration::from_secs(120))
+                .unwrap()
+            {
+                Message::Event(_) => events += 1,
+                Message::Ask(..) => panic!("status asks nothing"),
+                Message::Done { .. } => break,
+            }
+        }
+        assert!(events > 0);
+    }
+
+    #[test]
     fn questions_travel_both_ways() {
         let (sender, receiver) = channel();
         let stop = Arc::new(AtomicBool::new(false));

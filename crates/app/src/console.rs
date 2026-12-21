@@ -112,10 +112,11 @@ pub struct ConsoleInteraction {
     pub lang: Lang,
     pub interactive: bool,
     pub screen: Shared,
+    pub input: Box<dyn BufRead>,
 }
 
 impl ConsoleInteraction {
-    fn ask(&self, key: &str, args: &[String], choices: &[char]) -> Option<char> {
+    fn ask(&mut self, key: &str, args: &[String], choices: &[char]) -> Option<char> {
         if !self.interactive {
             return None;
         }
@@ -127,7 +128,7 @@ impl ConsoleInteraction {
             let _ = write!(out, "  > ");
             let _ = out.flush();
             let mut line = String::new();
-            if std::io::stdin().lock().read_line(&mut line).ok()? == 0 {
+            if self.input.read_line(&mut line).ok()? == 0 {
                 return None;
             }
             if let Some(c) = line.trim().chars().next().map(|c| c.to_ascii_lowercase())
@@ -189,28 +190,23 @@ const CAT: &str = r"
   /|   |\  /
  (_|   |_)";
 
-/// Runs the command line and returns the exit code.
-pub fn main(cli: Cli) -> i32 {
-    let platform = aidns_system::current();
-    let mut state = runner::settings(platform.as_ref());
-    let explicit = cli.language.as_deref().and_then(crate::lang::parse);
-    let lang = crate::lang::resolve(explicit, state.settings.language);
-    let interactive = !cli.non_interactive && std::io::stdin().is_terminal();
-    let screen = Shared::stdout(lang);
-    let mut reporter = ConsoleReporter {
-        lang,
-        screen: screen.clone(),
-        quiet: false,
-    };
-    let mut interaction = ConsoleInteraction {
-        lang,
-        interactive,
-        screen: screen.clone(),
-    };
-    let now = aidns_system::unix_now();
-    let mut delegated = false;
-    let status_json = matches!(cli.command, Command::Status { json: true });
-    let (action, options) = match cli.command {
+/// What a command line asks for.
+#[derive(Debug)]
+enum Plan {
+    Run {
+        action: Action,
+        options: Options,
+        delegated: bool,
+    },
+    Meow,
+    Check,
+    Report(Option<std::path::PathBuf>),
+    SaveSettings,
+    Invalid(String),
+}
+
+fn plan(command: Command, now: u64) -> Plan {
+    let (action, options) = match command {
         Command::Enable {
             test_only,
             dry_run,
@@ -242,35 +238,78 @@ pub fn main(cli: Cli) -> i32 {
                 ..Options::default()
             },
         ),
-        Command::Status { json } => {
-            reporter.quiet = json;
-            (
-                Action::Status,
-                Options {
-                    now,
-                    ..Options::default()
-                },
-            )
-        }
-        Command::Meow => {
-            println!("{CAT}");
-            return 0;
-        }
-        Command::Check => return crate::schedule::check(platform.as_ref(), lang),
-        Command::Report { output } => {
-            return crate::report::write_report(platform.as_ref(), output, lang);
-        }
+        Command::Status { .. } => (
+            Action::Status,
+            Options {
+                now,
+                ..Options::default()
+            },
+        ),
+        Command::Meow => return Plan::Meow,
+        Command::Check => return Plan::Check,
+        Command::Report { output } => return Plan::Report(output),
         Command::Delegated { action, options } => {
             let parsed = crate::delegate::parse_action(&action)
                 .zip(serde_json::from_str::<Options>(&options).ok());
-            let Some((action, options)) = parsed else {
-                eprintln!("unknown action {action} {options}");
-                return Outcome::Failure as i32;
+            return match parsed {
+                Some((action, options)) => Plan::Run {
+                    action,
+                    options,
+                    delegated: true,
+                },
+                None => Plan::Invalid(format!("unknown action {action} {options}")),
             };
-            delegated = true;
-            (action, options)
         }
-        Command::SaveSettings => return save_settings(platform.as_ref(), &mut state, lang),
+        Command::SaveSettings => return Plan::SaveSettings,
+    };
+    Plan::Run {
+        action,
+        options,
+        delegated: false,
+    }
+}
+
+/// Runs the command line and returns the exit code.
+pub fn main(cli: Cli) -> i32 {
+    let platform = aidns_system::current();
+    let mut state = runner::settings(platform.as_ref());
+    let explicit = cli.language.as_deref().and_then(crate::lang::parse);
+    let lang = crate::lang::resolve(explicit, state.settings.language);
+    let interactive = !cli.non_interactive && std::io::stdin().is_terminal();
+    let screen = Shared::stdout(lang);
+    let mut reporter = ConsoleReporter {
+        lang,
+        screen: screen.clone(),
+        quiet: false,
+    };
+    let mut interaction = ConsoleInteraction {
+        lang,
+        interactive,
+        screen: screen.clone(),
+        input: Box::new(std::io::BufReader::new(std::io::stdin())),
+    };
+    let now = aidns_system::unix_now();
+    let status_json = matches!(cli.command, Command::Status { json: true });
+    reporter.quiet = status_json;
+    let (action, options, delegated) = match plan(cli.command, now) {
+        Plan::Run {
+            action,
+            options,
+            delegated,
+        } => (action, options, delegated),
+        Plan::Meow => {
+            println!("{CAT}");
+            return 0;
+        }
+        Plan::Check => return crate::schedule::check(platform.as_ref(), lang),
+        Plan::Report(output) => {
+            return crate::report::write_report(platform.as_ref(), output, lang);
+        }
+        Plan::SaveSettings => return save_settings(platform.as_ref(), &mut state, lang),
+        Plan::Invalid(problem) => {
+            eprintln!("{problem}");
+            return Outcome::Failure as i32;
+        }
     };
     let mut json_reporter = crate::delegate::JsonReporter;
     let mut json_interaction;
@@ -438,6 +477,7 @@ mod tests {
             lang: Lang::En,
             interactive: false,
             screen: shared.clone(),
+            input: Box::new(std::io::empty()),
         };
         assert_eq!(i.required_failure(&["claude".into()]), RequiredChoice::Exit);
         assert_eq!(i.hosts_entries(&[]), HostsChoice::Keep);
@@ -472,5 +512,99 @@ mod tests {
         let shown = screen.shown().join("\n");
         assert!(shown.contains("==> ") && shown.contains("[x] "), "{shown}");
         assert!(!shown.contains(" x\n"), "{shown}");
+    }
+
+    #[test]
+    fn questions_wait_for_a_known_answer() {
+        let shared = Shared::new(crate::timeline::Timeline::new(
+            Box::new(crate::timeline::tests::Screen::default()),
+            Lang::En,
+            false,
+        ));
+        let ask = |answers: &str| ConsoleInteraction {
+            lang: Lang::En,
+            interactive: true,
+            screen: shared.clone(),
+            input: Box::new(std::io::Cursor::new(answers.as_bytes().to_vec())),
+        };
+        let missing = ["claude".to_string()];
+        assert_eq!(
+            ask("x\n\n1\n").required_failure(&missing),
+            RequiredChoice::Remove
+        );
+        assert_eq!(
+            ask("2\n").required_failure(&missing),
+            RequiredChoice::Optional
+        );
+        assert_eq!(ask("3\n").required_failure(&missing), RequiredChoice::Exit);
+        assert_eq!(ask("").required_failure(&missing), RequiredChoice::Exit);
+        let entry = Entry {
+            line: 1,
+            text: "1.2.3.4 chatgpt.com".into(),
+            address: None,
+            names: vec!["chatgpt.com".into()],
+        };
+        assert_eq!(ask("1\n").hosts_entries(&[entry]), HostsChoice::Disable);
+        assert_eq!(ask("2\n").hosts_entries(&[]), HostsChoice::Keep);
+        assert!(ask("1\n").confirm_changes(&["policies".into()]));
+        assert!(!ask("2\n").confirm_changes(&[]));
+        assert!(ask("1\n").damaged_ledger("broken"));
+        assert!(!ask("").damaged_ledger("broken"));
+    }
+
+    fn planned(args: &[&str]) -> Plan {
+        let cli =
+            Cli::try_parse_from(std::iter::once("ai-dns").chain(args.iter().copied())).unwrap();
+        plan(cli.command, 42)
+    }
+
+    #[test]
+    fn every_command_becomes_its_action() {
+        let run = |args: &[&str]| match planned(args) {
+            Plan::Run {
+                action,
+                options,
+                delegated,
+            } => (action, options, delegated),
+            other => panic!("{other:?}"),
+        };
+        let (action, options, delegated) = run(&["enable", "--test-only", "--offline"]);
+        assert_eq!(action, Action::Enable);
+        assert!(options.test_only && options.offline && !options.dry_run && !delegated);
+        assert_eq!(options.now, 42);
+        let (action, options, _) = run(&["update", "--dry-run"]);
+        assert_eq!(action, Action::Update);
+        assert!(options.dry_run);
+        let (action, options, _) = run(&["disable", "--full"]);
+        assert_eq!(action, Action::Disable);
+        assert!(options.full && !options.dry_run);
+        assert_eq!(run(&["status", "--json"]).0, Action::Status);
+        let (action, options, delegated) =
+            run(&["delegated", "disable", r#"{"dry_run":true,"full":true}"#]);
+        assert_eq!(action, Action::Disable);
+        assert!(delegated && options.full);
+        assert!(matches!(planned(&["meow"]), Plan::Meow));
+        assert!(matches!(planned(&["check"]), Plan::Check));
+        assert!(matches!(planned(&["save-settings"]), Plan::SaveSettings));
+        assert!(matches!(
+            planned(&["report", "--output", "x.zip"]),
+            Plan::Report(Some(_))
+        ));
+        assert!(matches!(
+            planned(&["delegated", "frobnicate", "{}"]),
+            Plan::Invalid(_)
+        ));
+        assert!(matches!(
+            planned(&["delegated", "enable", "not json"]),
+            Plan::Invalid(_)
+        ));
+    }
+
+    #[test]
+    fn the_network_starts_for_every_action() {
+        let mut reporter = aidns_core::flow::Collector::default();
+        for action in [Action::Status, Action::Disable] {
+            assert!(network(action, &mut reporter).is_some());
+        }
     }
 }
