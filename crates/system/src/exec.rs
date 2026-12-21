@@ -59,9 +59,14 @@ pub fn run(
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command.spawn()?;
-    if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin.write_all(data)?;
-    }
+    // Written from a thread: a child that fills its output before reading would block both sides.
+    let writer = match (input, child.stdin.take()) {
+        (Some(data), Some(mut stdin)) => {
+            let data = data.to_vec();
+            Some(thread::spawn(move || stdin.write_all(&data)))
+        }
+        _ => None,
+    };
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let out_reader = thread::spawn(move || {
@@ -90,6 +95,9 @@ pub fn run(
         }
         thread::sleep(Duration::from_millis(20));
     };
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
     let stdout = out_reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
     Ok(Output {
@@ -159,6 +167,12 @@ mod tests {
         #[cfg(not(windows))]
         let echo = run("cat", &[], Some(b"x marks\n"), Duration::from_secs(10)).unwrap();
         assert!(echo.stdout.contains("x marks"));
+        #[cfg(not(windows))]
+        {
+            let big = vec![b'x'; 4 << 20];
+            let copied = run("cat", &[], Some(&big), Duration::from_secs(20)).unwrap();
+            assert_eq!(copied.stdout.len(), big.len());
+        }
         #[cfg(windows)]
         let slow = run(
             "ping",
