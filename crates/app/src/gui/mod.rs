@@ -89,6 +89,14 @@ enum Screen {
     Settings,
 }
 
+/// The hidden picture: decoded once in the background; a failure is not retried.
+pub(super) enum Cat {
+    Unread,
+    Decoding(std::sync::mpsc::Receiver<Option<(u32, u32, Vec<u8>)>>),
+    Ready(egui::TextureHandle),
+    Missing,
+}
+
 pub struct App {
     lang: Lang,
     screen: Screen,
@@ -120,7 +128,7 @@ pub struct App {
     stopping: bool,
     vpn: Option<String>,
     found: bool,
-    cat: Option<egui::TextureHandle>,
+    cat: Cat,
     backdrop: blur::Backdrop,
 }
 
@@ -174,7 +182,7 @@ impl App {
             stopping: false,
             vpn,
             found: false,
-            cat: None,
+            cat: Cat::Unread,
             backdrop: blur::Backdrop::default(),
             store,
         }

@@ -433,27 +433,43 @@ impl App {
         if !self.found {
             return;
         }
-        let image = if let Some(texture) = &self.cat {
-            Some(texture.clone())
-        } else if let Some((width, height, pixels)) = crate::secret::picture() {
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [width as usize, height as usize],
-                &pixels,
-            );
-            let texture = ctx.load_texture(
-                "secret",
-                image,
-                egui::TextureOptions {
-                    magnification: egui::TextureFilter::Linear,
-                    minification: egui::TextureFilter::Linear,
-                    wrap_mode: egui::TextureWrapMode::ClampToEdge,
-                    mipmap_mode: Some(egui::TextureFilter::Linear),
-                },
-            );
-            self.cat = Some(texture.clone());
-            Some(texture)
-        } else {
-            None
+        if matches!(self.cat, super::Cat::Unread) {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let repaint = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(crate::secret::picture());
+                repaint.request_repaint();
+            });
+            self.cat = super::Cat::Decoding(receiver);
+        }
+        if let super::Cat::Decoding(receiver) = &self.cat {
+            match receiver.try_recv() {
+                Ok(Some((width, height, pixels))) => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [width as usize, height as usize],
+                        &pixels,
+                    );
+                    let texture = ctx.load_texture(
+                        "secret",
+                        image,
+                        egui::TextureOptions {
+                            magnification: egui::TextureFilter::Linear,
+                            minification: egui::TextureFilter::Linear,
+                            wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                            mipmap_mode: Some(egui::TextureFilter::Linear),
+                        },
+                    );
+                    self.cat = super::Cat::Ready(texture);
+                }
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.cat = super::Cat::Missing;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let image = match &self.cat {
+            super::Cat::Ready(texture) => Some(texture.clone()),
+            _ => None,
         };
         self.backdrop.paint(ctx);
         let p = if ctx.global_style().visuals.dark_mode {

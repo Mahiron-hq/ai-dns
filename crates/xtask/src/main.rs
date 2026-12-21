@@ -2,6 +2,8 @@
 //!
 //! keygen        creates the catalog signing key in %USERPROFILE%\.ai-dns (or ~/.ai-dns) once
 //! sign-catalog  validates and signs catalog/providers.json and copies it for AI-DNS 1.x
+//! secret-keygen creates the key of the hidden picture in %USERPROFILE%\.ai-dns (or ~/.ai-dns) once
+//! encrypt-picture <file.webp>  encrypts the hidden picture into crates/app/assets/cat.bin
 //! dist          builds the release files for this system into dist/ with SHA256SUMS.txt
 
 use std::fs;
@@ -20,6 +22,84 @@ fn key_path() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home)
         .join(".ai-dns")
         .join("catalog-signing.key"))
+}
+
+fn secret_key_path() -> Result<PathBuf, String> {
+    Ok(key_path()?.with_file_name("secret.key"))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn secret_keygen() -> Result<(), String> {
+    let path = secret_key_path()?;
+    if path.exists() {
+        return Err(format!(
+            "{} already exists; it is never overwritten",
+            path.display()
+        ));
+    }
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&path, format!("{}\n", hex(&key))).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    }
+    println!(
+        "Key written to {}. Put the same text into the AIDNS_SECRET_KEY secret of the repository.",
+        path.display()
+    );
+    Ok(())
+}
+
+fn encrypt_picture(input: Option<&String>) -> Result<(), String> {
+    use chacha20poly1305::aead::Aead;
+    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+    let input = input.ok_or("usage: cargo run -p xtask -- encrypt-picture <file.webp>")?;
+    let picture = fs::read(input).map_err(|e| format!("{input}: {e}"))?;
+    if picture.len() < 16 || &picture[..4] != b"RIFF" || &picture[8..12] != b"WEBP" {
+        return Err(format!("{input} is not a WebP file"));
+    }
+    let path = secret_key_path()?;
+    let text = fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "{}: {e}; run `cargo run -p xtask -- secret-keygen` first",
+            path.display()
+        )
+    })?;
+    let key = aidns_secret_key(text.trim()).ok_or("the key file must hold 64 hex digits")?;
+    let mut nonce = [0u8; 24];
+    getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+    let sealed = XChaCha20Poly1305::new(&key.into())
+        .encrypt(&XNonce::from(nonce), picture.as_slice())
+        .map_err(|e| e.to_string())?;
+    let out = repo_root()
+        .join("crates")
+        .join("app")
+        .join("assets")
+        .join("cat.bin");
+    let mut bytes = nonce.to_vec();
+    bytes.extend_from_slice(&sealed);
+    fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    println!("{} written, {} bytes.", out.display(), bytes.len());
+    Ok(())
+}
+
+fn aidns_secret_key(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    for (i, slot) in key.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(text.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(key)
 }
 
 fn repo_root() -> PathBuf {
@@ -366,10 +446,12 @@ fn main() -> ExitCode {
     let result = match task.as_str() {
         "keygen" => keygen(),
         "sign-catalog" => sign_catalog(),
+        "secret-keygen" => secret_keygen(),
+        "encrypt-picture" => encrypt_picture(std::env::args().nth(2).as_ref()),
         "dist" => dist(&std::env::args().skip(2).collect::<Vec<_>>()),
         "checksums" => checksums(),
         _ => Err(
-            "usage: cargo run -p xtask -- keygen | sign-catalog | dist [x64] [arm64] | checksums"
+            "usage: cargo run -p xtask -- keygen | sign-catalog | secret-keygen | encrypt-picture <file.webp> | dist [x64] [arm64] | checksums"
                 .into(),
         ),
     };

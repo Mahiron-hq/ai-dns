@@ -32,6 +32,7 @@ eframe = { version = "0.38", default-features = false, features = ["default_font
 image-webp = "0.2"
 notify-rust = "4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
