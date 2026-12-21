@@ -171,7 +171,7 @@ dependencies = [
 name = "aidns-core"
 version = "2.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64",
  "ed25519-dalek",
  "idna",
  "serde",
@@ -185,7 +185,7 @@ name = "aidns-probe"
 version = "2.1.0"
 dependencies = [
  "aidns-core",
- "base64 0.22.1",
+ "base64",
  "bytes",
  "getrandom 0.4.4",
  "http",
@@ -574,12 +574,6 @@ name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
-
-[[package]]
-name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"
@@ -2988,7 +2982,7 @@ version = "4.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "serde_core",
 ]
 
@@ -5277,7 +5271,7 @@ name = "xtask"
 version = "2.1.0"
 dependencies = [
  "aidns-core",
- "base64 0.22.1",
+ "base64",
  "chacha20poly1305",
  "ed25519-dalek",
  "getrandom 0.4.4",
