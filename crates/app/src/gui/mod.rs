@@ -76,6 +76,7 @@ pub fn summary_line(lang: Lang, line: &str) -> String {
         "route" => "Gui.Summary.Route",
         "policies" => "Gui.Summary.Policies",
         "reset" => "Gui.Summary.Reset",
+        "ipv6" => "Gui.Summary.Ipv6",
         _ => return line.to_string(),
     };
     text::format(lang, key, &parts[1..])

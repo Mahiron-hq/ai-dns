@@ -220,12 +220,15 @@ pub fn resolv_conf(servers: &[IpAddr]) -> Vec<u8> {
 }
 
 /// What the plan will change, one line each, for the confirmation dialog.
-pub fn summary_lines(found: &Found, settings: &Settings) -> Vec<String> {
+pub fn summary_lines(found: &Found, settings: &Settings, windows: bool) -> Vec<String> {
     let caps_full = found.mode == ApplyMode::Full;
     let mut lines = Vec::new();
     if caps_full {
         for a in &found.adapters {
             lines.push(format!("dns|{}|{}", a.name, list(&found.plan.servers())));
+            if windows && settings.system.ipv6 && a.gateway_v6 {
+                lines.push(format!("ipv6|{}", a.name));
+            }
         }
     } else {
         lines.push(format!("split|{}", list(&found.plan.servers())));
@@ -243,9 +246,11 @@ pub fn summary_lines(found: &Found, settings: &Settings) -> Vec<String> {
 pub fn apply(deps: &mut Deps, found: &Found, ledger: &mut Ledger, dry_run: bool) -> Applied2 {
     let settings = &found.settings;
     if settings.confirm_changes
-        && !deps
-            .interaction
-            .confirm_changes(&summary_lines(found, settings))
+        && !deps.interaction.confirm_changes(&summary_lines(
+            found,
+            settings,
+            deps.platform.capabilities().kind == PlatformKind::Windows,
+        ))
     {
         deps.warn("Apply.Declined", &[]);
         return Applied2::Declined;
@@ -981,10 +986,20 @@ mod tests {
         let (platform, net) = world();
         let mut found = find(&platform, &net, &Settings::default());
         found.mode = ApplyMode::Full;
-        let lines = summary_lines(&found, &Settings::default());
+        let lines = summary_lines(&found, &Settings::default(), true);
         assert!(
             lines[0].starts_with("dns|Wi-Fi|")
                 && lines.last().map(String::as_str) == Some("policies")
+        );
+        found.adapters[0].gateway_v6 = true;
+        assert_eq!(
+            summary_lines(&found, &Settings::default(), true)[1],
+            "ipv6|Wi-Fi"
+        );
+        assert!(
+            !summary_lines(&found, &Settings::default(), false)
+                .iter()
+                .any(|l| l.starts_with("ipv6|"))
         );
         let _ = Unattended::default();
     }
@@ -1043,7 +1058,7 @@ mod tests {
         found.services.push(second);
         found.plan.primary.doh_template = Some("https://dns.alpha.example/q".into());
         assert!(
-            summary_lines(&found, &Settings::default())
+            summary_lines(&found, &Settings::default(), true)
                 .iter()
                 .any(|l| l.starts_with("route|"))
         );

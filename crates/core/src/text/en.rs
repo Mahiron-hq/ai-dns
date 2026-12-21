@@ -514,7 +514,11 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Summary.Route", "{0} goes to {1}"),
     (
         "Gui.Summary.Policies",
-        "browsers stop using their own secure DNS",
+        "browsers stop using their own secure DNS for every site, not only for these services",
+    ),
+    (
+        "Gui.Summary.Ipv6",
+        "\"{0}\": IPv6 is switched off, so IPv6 answers cannot bypass the smart DNS",
     ),
     (
         "Gui.Summary.Reset",

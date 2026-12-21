@@ -90,6 +90,8 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 **Linux.** Пакеты `.deb` (Ubuntu, Debian, Mint) и `.rpm` (Fedora) ставятся обычным способом,
 например `sudo apt install ./ai-dns-<версия>-linux-x64.deb`. Для остальных систем есть архив
 `.tar.gz`. Окно запускается командой `ai-dns-gui` или из меню, командная строка – `ai-dns`.
+Окно работает от обычного пользователя и для каждого изменения спрашивает пароль администратора
+через polkit. Таймер автоматической проверки ставится только для программы из пакета.
 
 Проверить файл можно по `SHA256SUMS.txt` из того же релиза и по подписи сборки GitHub:
 `gh attestation verify <файл> -R Mahiron-hq/ai-dns`.
@@ -177,6 +179,10 @@ AI-сервисами, открытую страницу достаточно о
 | Записи `hosts` для сервисов | комментируются меткой `# AIDNS-disabled:` | так же |
 | Данные программы | `%ProgramData%\AI-DNS` | `/var/lib/ai-dns`, настройки в `/etc/ai-dns` |
 
+Политики браузеров выключают их «безопасный DNS» для всех сайтов, а не только для AI-сервисов.
+IPv6 в полном режиме выключается на адаптере целиком. Оба пункта показываются в окне
+подтверждения перед изменением.
+
 Всё, кроме данных программы, можно отключить в настройках. Каждое изменение записывается до того,
 как сделано, и подтверждается после. Если запуск прервался, следующий сначала откатывает
 незавершённое. Откат возвращает настройку, только если в ней всё ещё стоит значение AI-DNS; если её
@@ -221,6 +227,11 @@ AI-DNS не трогает DNS адаптеров и направляет чер
 выключения AI-DNS надпись пропадает. Политику можно не ставить: «Дополнительно» → «Что программе
 разрешено менять».
 
+**Не заблокируют ли мой аккаунт?** Условия ChatGPT, Claude, Gemini и других сервисов ограничивают
+страны, из которых ими можно пользоваться, и аккаунт может быть ограничен. Проверьте условия
+сервиса перед использованием. AI-DNS не предназначена для доступа к ресурсам, заблокированным по
+закону, и такие ресурсы в список не добавляются.
+
 **Gemini открывается, но пишет «пока недоступен в вашем регионе» (1060).** Сайт Gemini после
 входа в аккаунт проверяет регион сам: снаружи это не проверить и сменой DNS не исправить. Поэтому
 Gemini помечается как «скорее всего работает», а не «работает».
@@ -232,7 +243,7 @@ Gemini помечается как «скорее всего работает»,
 их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
 
 **Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
-Windows или пакетный менеджер. Удаление само выполняет выключение (если оно не удалось, удаление останавливается), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, удалять ли настройки и журналы. Ярлык «Удалить AI-DNS» лежит и в папке установки.
+Windows или пакетный менеджер. Удаление само выполняет выключение (в Windows, если оно не удалось, удаление останавливается; в Linux пакет удаляется, а запись изменений и копия `ai-dns` остаются в `/var/lib/ai-dns`, чтобы закончить откат командой `sudo /var/lib/ai-dns/ai-dns disable`), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, удалять ли настройки и журналы. Ярлык «Удалить AI-DNS» лежит и в папке установки.
 
 ### Благодарности
 
@@ -253,7 +264,8 @@ Windows или пакетный менеджер. Удаление само вы
 Нужен Rust stable. `cargo build --release -p ai-dns` собирает `AI-DNS` и `ai-dns-cli`,
 `cargo test --workspace` запускает тесты, `cargo run -p xtask -- dist` собирает файлы релиза
 (в Windows нужен [Inno Setup 6](https://jrsoftware.org/isinfo.php)). В Linux для окна нужны
-`libxkbcommon-dev` и `libwayland-dev`.
+`libxkbcommon-dev` и `libwayland-dev`. Сборка для ARM64 на Windows требует clang из LLVM
+(для `ring`).
 
 ---
 
@@ -310,6 +322,8 @@ Portable: unpack `ai-dns-<version>-windows-x64.zip` and run `AI-DNS.exe`.
 **Linux.** Install the `.deb` (Ubuntu, Debian, Mint) or `.rpm` (Fedora) package as usual, for
 example `sudo apt install ./ai-dns-<version>-linux-x64.deb`. Other systems can use the `.tar.gz`
 archive. Start the window with `ai-dns-gui` or from the menu; the command line is `ai-dns`.
+The window runs as your user and asks for the administrator password through polkit for each
+change. The automatic check timer is set up only for the program installed from a package.
 
 Check a file against `SHA256SUMS.txt` from the same release and the GitHub build attestation:
 `gh attestation verify <file> -R Mahiron-hq/ai-dns`.
@@ -392,6 +406,10 @@ Global options: `--language en|ru`, `--non-interactive`. Exit codes: 0 success, 
 | `hosts` entries for the services | commented out with `# AIDNS-disabled:` | the same |
 | Program data | `%ProgramData%\AI-DNS` | `/var/lib/ai-dns`, settings in `/etc/ai-dns` |
 
+The browser policies switch off the browsers' "secure DNS" for every site, not only for the AI
+services. In full mode IPv6 is switched off for the whole adapter. Both are listed in the
+confirmation before anything changes.
+
 Everything except the program data can be switched off in the settings. Each change is recorded
 before it is made and confirmed after. If a run was interrupted, the next one first reverts the
 unfinished part. Rollback reverts a setting only while it still holds the AI-DNS value; if it was
@@ -436,6 +454,11 @@ deleted.
 browser's built-in "secure DNS" off; without it the browser would bypass the system DNS. The note
 disappears after AI-DNS is turned off. The policy is optional: "Advanced" → "What AI-DNS may change".
 
+**Can my account be blocked?** The terms of ChatGPT, Claude, Gemini and other services limit the
+countries they may be used from, and an account can be restricted. Check the terms of a service
+before using it. AI-DNS is not meant for reaching resources blocked by law, and such resources are
+not added to its list.
+
 **Gemini opens but says it is not available in your region yet (1060).** The Gemini site checks
 the region itself after sign-in: this cannot be checked from outside, and a DNS change cannot fix
 it. Gemini is therefore marked as "probably works" rather than "works".
@@ -447,7 +470,7 @@ the browser completely, including its background processes, and then press "Find
 `SHA256SUMS.txt` and `gh attestation verify`.
 
 **How do I remove it completely?** Press "Turn off", then uninstall the program in Windows "Apps"
-or with your package manager. Uninstalling turns AI-DNS off by itself (and stops if that fails), removes the icon,
+or with your package manager. Uninstalling turns AI-DNS off by itself (on Windows it stops if that fails; on Linux the package is removed, and the change record and a copy of `ai-dns` stay in `/var/lib/ai-dns` to finish with `sudo /var/lib/ai-dns/ai-dns disable`), removes the icon,
 autostart, the check timer and the `PATH` entry, and asks whether to delete settings and logs. An "Uninstall AI-DNS"
 shortcut is also in the install folder.
 
@@ -471,7 +494,8 @@ described in [SECURITY.md](SECURITY.md); how to help is in [CONTRIBUTING.md](CON
 Requires stable Rust. `cargo build --release -p ai-dns` builds `AI-DNS` and `ai-dns-cli`,
 `cargo test --workspace` runs the tests, and `cargo run -p xtask -- dist` builds the release files
 (on Windows it needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)). On Linux the window needs
-`libxkbcommon-dev` and `libwayland-dev`.
+`libxkbcommon-dev` and `libwayland-dev`. The Windows ARM64 build needs clang from LLVM (for
+`ring`).
 
 ---
 

@@ -17,6 +17,11 @@ AI-DNS ничего не отправляет автору и не собира�
 Выбранный smart DNS видит домены сервисов, которые через него идут. В бережном режиме (по
 умолчанию) это только домены проверяемых сервисов.
 
+Чтобы браузеры не ходили в обход системного DNS, политики выключают их собственный «безопасный
+DNS» (DNS-over-HTTPS) для всех сайтов: запросы браузера к остальным сайтам идут к вашему обычному
+DNS, а не к DoH-серверу браузера. В полном режиме IPv6 выключается на адаптере целиком. Оба пункта
+видны в окне подтверждения и отключаются в настройках.
+
 На компьютере хранятся настройки, запись изменений (`ledger.json`), кэш списков и логи:
 `%ProgramData%\AI-DNS` в Windows, `/var/lib/ai-dns` и `/etc/ai-dns` в Linux. Логи содержат
 адреса серверов, имена адаптеров и результаты проверок. Архив для поддержки создаётся только по
@@ -37,6 +42,11 @@ AI-DNS sends nothing to the author and collects no statistics. It goes online on
 
 The chosen smart DNS sees the domains of the services routed through it. In split mode (the
 default) these are only the checked services' domains.
+
+So that browsers do not bypass the system DNS, the policies switch off their own "secure DNS"
+(DNS-over-HTTPS) for every site: the browser's lookups for all other sites go to your usual DNS
+instead of the browser's DoH server. In full mode IPv6 is switched off for the whole adapter. Both
+are shown in the confirmation and can be switched off in the settings.
 
 The computer keeps the settings, the change record (`ledger.json`), the list cache and logs:
 `%ProgramData%\AI-DNS` on Windows, `/var/lib/ai-dns` and `/etc/ai-dns` on Linux. Logs contain server
