@@ -486,6 +486,15 @@ pub const TABLE: &[(&str, &str)] = &[
         "The record of changes is damaged: {0}\n  1  keep it aside and start a new one\n  2  stop",
     ),
     (
+        "Check.AllWork",
+        "Everything works: the required services open.",
+    ),
+    (
+        "Check.NotEnabled",
+        "AI-DNS is off; there is nothing to check.",
+    ),
+    ("Cli.LanguageSaved", "Language saved: {0}."),
+    (
         "Check.Adapted",
         "The VPN is off: AI-DNS picked and applied its servers again.",
     ),
@@ -544,12 +553,12 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Autostart", "Start with Windows"),
     (
         "Gui.Autostart.Hint",
-        "The AI-DNS icon appears next to the clock when you sign in. The DNS settings work without it too.",
+        "The AI-DNS icon appears in the system tray when you sign in. The DNS settings work without it too.",
     ),
     ("Gui.Autostart.Failed", "Could not change autostart: {0}"),
     (
         "Autostart.Description",
-        "The AI-DNS icon next to the clock: control and automatic checks.",
+        "The AI-DNS tray icon: control and automatic checks.",
     ),
     ("Tray.Open", "Open AI-DNS"),
     ("Tray.Quit", "Quit"),
@@ -602,7 +611,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.QuitOff", "Turn AI-DNS off when quitting"),
     (
         "Gui.Settings.QuitOffHint",
-        "\"Quit\" in the icon menu turns AI-DNS off too. After a restart without autostart it is turned off at sign-in.",
+        "\"Quit\" in the tray icon menu turns AI-DNS off too. After a restart without autostart it is turned off at sign-in.",
     ),
     (
         "Gui.Settings.QuitOffPortable",
@@ -627,7 +636,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     (
         "Autostart.Cleanup",
-        "Turns AI-DNS off after a restart when its icon does not start with Windows.",
+        "Turns AI-DNS off after a restart when its tray icon does not start with Windows.",
     ),
     ("Tray.QuitAndOff", "Quit and turn AI-DNS off"),
     (
@@ -723,7 +732,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Gui.Settings.AutoCheck", "Automatic check"),
     (
         "Gui.Settings.AutoCheckHint",
-        "While AI-DNS is on and its icon is next to the clock: after start, when the network changes and every few hours. A notification tells you when something breaks.",
+        "While AI-DNS is on and its icon is in the system tray: after start, when the network changes and every few hours. A notification tells you when something breaks.",
     ),
     ("Gui.Settings.AutoCheckOn", "Check automatically"),
     ("Gui.Settings.Every", "Every"),
@@ -929,7 +938,10 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Cli.Commands", "Commands:"),
     ("Cli.Options", "Options:"),
-    ("Cli.Language", "Language of the messages: auto, en or ru"),
+    (
+        "Cli.Language",
+        "Language of the messages: auto, en or ru; without a command it becomes the default",
+    ),
     (
         "Cli.NonInteractive",
         "Never wait for an answer: questions get their safe default",
@@ -974,7 +986,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Cli.Report.Output", "Where to write the archive"),
     (
         "Cli.Short",
-        "AI-DNS {0}: smart DNS for AI services.\n\n  ai-dns enable     find a working resolver and apply it\n  ai-dns disable    roll back everything AI-DNS changed\n  ai-dns status     check the services, change nothing\n  ai-dns update     look for a better resolver\n  ai-dns report     write a diagnostic archive\n\nAll commands and options: ai-dns --help",
+        "AI-DNS {0}: smart DNS for AI services.\n\n  ai-dns enable     find a working resolver and apply it\n  ai-dns disable    roll back everything AI-DNS changed\n  ai-dns status     check the services, change nothing\n  ai-dns update     look for a better resolver\n  ai-dns report     write a diagnostic archive\n  ai-dns -l ru      change the language (auto, en or ru)\n\nAll commands and options: ai-dns --help",
     ),
     ("Cli.Error", "error: {0}"),
     ("Cli.Error.Unknown", "unknown option '{0}'"),

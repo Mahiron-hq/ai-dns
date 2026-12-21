@@ -62,7 +62,7 @@ fn bare(args: &[&str]) -> Output {
 
 #[test]
 fn no_command_shows_the_short_help() {
-    let out = bare(&["--language", "ru"]);
+    let out = bare(&[]);
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(

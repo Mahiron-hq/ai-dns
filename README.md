@@ -111,7 +111,7 @@ AI-сервисами, открытую страницу достаточно о
 
 Окну нужны права администратора, их запрос появляется один раз при запуске.
 
-**Значок возле часов (Windows).** Он появляется при открытии программы и остаётся, когда окно
+**Значок в трее (Windows).** Он появляется при открытии программы и остаётся, когда окно
 закрыто. Цвет точки показывает состояние: зелёная – включён, серая – выключен, красная – что-то
 не так, жёлтая – идёт работа. Щелчок открывает окно, а в меню по правой кнопке можно включить или
 выключить, проверить сайты, остановить начатое, отключить автопроверку и выйти.
@@ -133,7 +133,7 @@ AI-сервисами, открытую страницу достаточно о
 исключённые адреса, закреплённый провайдер, папка логов и перенос настроек из 1.x.
 
 **Автопроверка** выключена, пока вы её не включите, и идёт, только пока AI-DNS включён. В Windows
-проверки делает значок возле часов: после запуска, каждые несколько часов и один раз после
+проверки делает значок в трее: после запуска, каждые несколько часов и один раз после
 выключения VPN. Окна не всплывают, о поломке сообщает уведомление. В Linux работает таймер systemd.
 
 **Фоновая проверка** идёт, пока AI-DNS включён: каждые 15 минут статус сервисов тихо обновляется
@@ -246,7 +246,7 @@ Gemini помечается как «скорее всего работает»,
 их можно по `SHA256SUMS.txt` и командой `gh attestation verify`.
 
 **Как полностью удалить?** Нажмите «Выключить», затем удалите программу через «Приложения»
-Windows или пакетный менеджер. Удаление само выполняет выключение (в Windows, если оно не удалось, удаление останавливается; в Linux пакет удаляется, а запись изменений и копия `ai-dns` остаются в `/var/lib/ai-dns`, чтобы закончить откат командой `sudo /var/lib/ai-dns/ai-dns disable`), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, удалять ли настройки и журналы (по умолчанию они остаются).
+Windows или пакетный менеджер. Удаление само выполняет выключение (в Windows, если оно не удалось, удаление останавливается; в Linux пакет удаляется, а запись изменений и копия `ai-dns` остаются в `/var/lib/ai-dns`, чтобы закончить откат командой `sudo /var/lib/ai-dns/ai-dns disable`), убирает значок, автозапуск, таймер проверки и запись в `PATH` и спрашивает, сохранить ли настройки и журналы (по умолчанию они сохраняются). Ярлык «Uninstall AI-DNS» лежит и в папке установки.
 
 ### Благодарности
 
@@ -313,7 +313,7 @@ programs changed.
   its own and warns about conflicts.
 - DNS interception by the provider is detected, and servers are then checked and used over
   DNS-over-HTTPS.
-- An icon next to the clock (Windows) with quick control and quiet automatic checks.
+- A system tray icon (Windows) with quick control and quiet automatic checks.
 - A window and a command line, in English and Russian.
 
 ### Install
@@ -346,14 +346,14 @@ itself, and reloading an open page is enough. If it cannot close them, it asks f
 
 The window needs administrator rights and asks for them once, at start.
 
-**The icon next to the clock (Windows).** It appears when the program is opened and stays after
+**The system tray icon (Windows).** It appears when the program is opened and stays after
 the window is closed. The colour of its dot shows the state: green is on, grey is off, red means
 something is wrong, yellow means work in progress. A click opens the window; the right-click menu
 turns AI-DNS on or off, checks the sites, stops a running action, switches automatic checks off
 and quits.
 
 **Quit** in that menu closes the icon and the window and **turns AI-DNS off**: when the program is
-neither next to the clock nor on the taskbar, it does nothing. The "Turn AI-DNS off when quitting"
+neither in the system tray nor on the taskbar, it does nothing. The "Turn AI-DNS off when quitting"
 setting changes that, and then the DNS settings stay. If AI-DNS is on, autostart is off and the
 computer is restarted, AI-DNS is turned off at the next sign-in (installed version only; a copy
 unpacked from the archive cannot do this and says so in the settings).
@@ -478,8 +478,8 @@ the browser completely, including its background processes, and then press "Find
 
 **How do I remove it completely?** Press "Turn off", then uninstall the program in Windows "Apps"
 or with your package manager. Uninstalling turns AI-DNS off by itself (on Windows it stops if that fails; on Linux the package is removed, and the change record and a copy of `ai-dns` stay in `/var/lib/ai-dns` to finish with `sudo /var/lib/ai-dns/ai-dns disable`), removes the icon,
-autostart, the check timer and the `PATH` entry, and asks whether to delete settings and logs (by
-default they stay).
+autostart, the check timer and the `PATH` entry, and asks whether to keep settings and logs (by
+default they stay). An "Uninstall AI-DNS" shortcut is also in the install folder.
 
 ### Thanks
 

@@ -185,24 +185,16 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, description: Option<&
     let p = palette(ui);
     let track = Rect::from_center_size(place.center(), SWITCH);
     let how_on = motion::spring(ui.ctx(), response.id, f32::from(*on), SMOOTH);
-    let pressed = motion::spring(
-        ui.ctx(),
-        response.id.with("press"),
-        f32::from(response.is_pointer_button_down_on()),
-        PRESS,
-    );
     let radius = SWITCH.y / 2.0;
     let fill = p.off.lerp_to_gamma(p.accent_fill, how_on.clamp(0.0, 1.0));
     ui.painter()
         .rect(track, radius, fill, Stroke::NONE, StrokeKind::Outside);
-    // A held knob stretches a little, like a finger pressing on it.
-    let knob_radius = radius - 3.0;
-    let stretch = 5.0 * pressed;
-    let travel = (track.left() + radius + stretch * (1.0 - how_on))
-        ..=(track.right() - radius - stretch * how_on);
-    let centre = pos2(egui::lerp(travel, how_on), track.center().y);
-    let knob = Rect::from_center_size(centre, vec2(2.0 * knob_radius + stretch, 2.0 * knob_radius));
-    ui.painter().rect_filled(knob, knob_radius, Color32::WHITE);
+    let knob = pos2(
+        egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
+        track.center().y,
+    );
+    ui.painter()
+        .circle_filled(knob, radius - 3.0, Color32::WHITE);
     response
 }
 
@@ -306,7 +298,6 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let mark = ui.painter().add(Shape::Noop);
         let mut places = Vec::new();
         let mut chosen = 0;
         for (index, (option, label)) in options.iter().enumerate() {
@@ -346,8 +337,13 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
         let low = at.floor() as usize;
         let high = at.ceil() as usize;
         let rect = places[low].0.lerp_towards(&places[high].0, at - low as f32);
-        ui.painter()
-            .set(mark, Shape::rect_filled(rect, 4, p.accent_fill));
+        // The mark goes over the buttons and under their texts.
+        let mark = if enabled {
+            p.accent_fill
+        } else {
+            p.accent_fill.gamma_multiply(0.5)
+        };
+        ui.painter().rect_filled(rect, 4, mark);
         for (index, (rect, galley, focus)) in places.into_iter().enumerate() {
             let near = (1.0 - (at - index as f32).abs()).clamp(0.0, 1.0);
             let color = p.text.lerp_to_gamma(Color32::WHITE, near);
@@ -664,29 +660,30 @@ fn crescent(
 pub fn progress_bar(ui: &mut Ui, salt: &str, fraction: f32, live: bool) {
     let p = palette(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
-    let id = ui.scope_id().with(("progress", salt));
+    // Not tied to the screen, so the guide's bar moves on from the previous page.
+    let id = egui::Id::unique(("progress", salt));
     let shown = motion::animate(ui.ctx(), id, 0.0, fraction.clamp(0.0, 1.0), motion::GENTLE);
     ui.painter().rect_filled(rect, 4, p.raised);
     let mut done = rect;
     done.set_width(rect.width() * shown.clamp(0.0, 1.0));
     ui.painter().rect_filled(done, 4, p.accent_fill);
     if live && motion::enabled(ui.ctx()) && done.width() > 8.0 {
+        // Soft layers of light, each rounded like the bar, so no hard edge shows and nothing
+        // leaves the bar at its rounded ends.
         let time = ui.input(|i| i.time) as f32;
         let x = done.left() + ((time * 0.7) % 1.4 - 0.2) * done.width();
-        let glow = Color32::from_white_alpha(70);
-        let clear = Color32::from_white_alpha(0);
-        let mut mesh = egui::Mesh::default();
-        let (top, bottom) = (done.top(), done.bottom());
-        for (dx, color) in [(-28.0, clear), (0.0, glow), (28.0, clear)] {
-            let column = (x + dx).clamp(done.left(), done.right());
-            mesh.colored_vertex(pos2(column, top), color);
-            mesh.colored_vertex(pos2(column, bottom), color);
+        let edge = (x - done.left()).min(done.right() - x).max(0.0);
+        let fade = (edge / 24.0).clamp(0.0, 1.0);
+        for half in [36.0, 28.0, 21.0, 15.0, 10.0, 6.0] {
+            let left = (x - half).max(done.left());
+            let right = (x + half).min(done.right());
+            if right - left < 1.0 {
+                continue;
+            }
+            let layer = Rect::from_x_y_ranges(left..=right, done.y_range());
+            let light = Color32::from_white_alpha((13.0 * fade) as u8);
+            ui.painter().rect_filled(layer, 4, light);
         }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(1, 2, 3);
-        mesh.add_triangle(2, 3, 4);
-        mesh.add_triangle(3, 4, 5);
-        ui.painter().with_clip_rect(done).add(Shape::mesh(mesh));
         ui.ctx().request_repaint();
     }
 }

@@ -22,10 +22,11 @@ All notable changes to this project are documented here. The format follows
   mark draws itself, buttons light up and sink when pressed, messages and sections slide open,
   switches and choices glide, progress moves smoothly and dialogs grow in over a fading blur.
   With Windows animation effects turned off, everything changes at once.
-- Setup asks whether to add `ai-dns` to `PATH` (on) and to start AI-DNS when signing in to
-  Windows (off); both can be chosen in a silent install with `/TASKS`.
+- Setup asks whether to add `ai-dns` to `PATH` (on) and to start AI-DNS in the system tray when
+  signing in to Windows (off); both can be chosen in a silent install with `/TASKS`.
 - Command line: short flags, `-v` for the version, a short help when no command is given, help
-  and errors in the chosen language.
+  and errors in the chosen language; `ai-dns --language ru` without a command saves the language;
+  `ai-dns check` prints what it found.
 
 ### Changed
 
@@ -37,9 +38,10 @@ All notable changes to this project are documented here. The format follows
 - The hidden picture is 2048 px, decoded in the background, and encrypted with XChaCha20-Poly1305;
   its key is no longer in the repository.
 - Windows folders come from the system instead of environment variables.
-- Setup refuses to replace a newer installed version, asks before closing a running AI-DNS,
-  shows the uninstall rollback, keeps settings and logs unless asked to delete them, no longer
-  asks to accept the license and no longer puts an uninstall shortcut in the program folder.
+- Setup refuses to replace a newer installed version and asks before closing a running AI-DNS.
+  The uninstaller lives in an `uninstall` folder with an "Uninstall AI-DNS" shortcut; it asks
+  whether to keep settings and logs (yes by default) before it starts, then shows the network
+  rollback in its own window without a console.
 - Shorter texts without advice that states the obvious; the VPN warning only says where the
   traffic goes.
 - The running clock of a step in the console ticks every 0.1 s.

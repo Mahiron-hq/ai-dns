@@ -327,6 +327,17 @@ pub fn check(platform: &dyn Platform, lang: Lang) -> i32 {
         crate::status_cache::remember(platform, status);
     }
     report_check(result, lang);
+    // Run from a console, the check also says what it found.
+    let key = match result {
+        CheckResult::AllWork => "Check.AllWork",
+        CheckResult::Adapted => "Check.Adapted",
+        CheckResult::Repaired => "Check.Repaired",
+        CheckResult::NotEnabled => "Check.NotEnabled",
+        CheckResult::Broken => "Check.Broken",
+        CheckResult::StillBroken => "Check.StillBroken",
+        CheckResult::Busy => "Run.Busy",
+    };
+    println!("{}", text::get(lang, key));
     match result {
         CheckResult::AllWork
         | CheckResult::Adapted

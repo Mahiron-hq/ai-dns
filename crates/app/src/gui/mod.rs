@@ -468,6 +468,7 @@ impl App {
     fn slide(&mut self, ctx: &egui::Context) -> f32 {
         let (before, turns, _) = self.shown;
         if before != self.screen {
+            motion::hold_entrances(ctx);
             let depth = |s: Screen| match s {
                 Screen::Guide(page) => f32::from(page),
                 Screen::Main => 10.0,

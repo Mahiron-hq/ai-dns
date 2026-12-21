@@ -28,6 +28,8 @@ DefaultDirName={autopf}\AI-DNS
 DisableDirPage=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+LicenseFile={#SourceDir}\LICENSE
+UninstallFilesDir={app}\uninstall
 ShowLanguageDialog=auto
 LanguageDetectionMethod=uilanguage
 OutputDir={#OutputDir}
@@ -57,22 +59,24 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 en.StartMenuIcon=Add AI-DNS to the Start menu
 en.SystemGroup=Integration with Windows:
 en.AddToPath=Add the ai-dns command to PATH, to run it from any console
-en.Autostart=Start AI-DNS when I sign in to Windows (icon next to the clock)
+en.Autostart=Start AI-DNS in the system tray when I sign in to Windows
 en.AutostartFailed=AI-DNS could not turn on starting with Windows (code %1). You can turn it on later in the AI-DNS settings.
 en.CloseRunning=AI-DNS is running and will be closed for the update. If it is turning on or off right now, wait until it finishes, then continue.
 en.NewerInstalled=AI-DNS %1 is installed, which is newer than %2. Setup stops so the newer version stays.
 en.RollbackFailed=AI-DNS could not restore your network settings (code %1). The removal was stopped so the computer is not left with changed DNS. Close AI-DNS, wait a minute and try again, or run "ai-dns disable" in an administrator console.
-en.DeleteData=Also delete the settings and logs of AI-DNS?
+en.RollingBack=Restoring the network settings changed by AI-DNS...
+en.KeepData=Keep the settings and logs of AI-DNS? They are used again if AI-DNS is installed later.
 en.PathFailed=AI-DNS could not add its folder to PATH. You can add it by hand to run "ai-dns" from a console.
 ru.StartMenuIcon=Добавить AI-DNS в меню «Пуск»
 ru.SystemGroup=Интеграция с Windows:
 ru.AddToPath=Добавить команду ai-dns в PATH, чтобы запускать её из любой консоли
-ru.Autostart=Запускать AI-DNS при входе в Windows (значок возле часов)
+ru.Autostart=Запускать AI-DNS в трее при входе в Windows
 ru.AutostartFailed=AI-DNS не смог включить запуск вместе с Windows (код %1). Его можно включить позже в настройках AI-DNS.
 ru.CloseRunning=AI-DNS запущен и будет закрыт для обновления. Если он сейчас включается или выключается, дождитесь окончания и продолжите.
 ru.NewerInstalled=Установлена версия AI-DNS %1, она новее %2. Установка остановлена, чтобы осталась более новая версия.
 ru.RollbackFailed=AI-DNS не смог вернуть настройки сети (код %1). Удаление остановлено, чтобы на компьютере не остался изменённый DNS. Закройте AI-DNS, подождите минуту и повторите или выполните «ai-dns disable» в консоли администратора.
-ru.DeleteData=Удалить также настройки и журналы AI-DNS?
+ru.RollingBack=Возвращаю настройки сети, изменённые AI-DNS...
+ru.KeepData=Сохранить настройки и журналы AI-DNS? Они пригодятся, если установить AI-DNS снова.
 ru.PathFailed=AI-DNS не смог добавить свою папку в PATH. Её можно добавить вручную, чтобы запускать «ai-dns» из консоли.
 
 [Tasks]
@@ -83,6 +87,9 @@ Name: "autostart"; Description: "{cm:Autostart}"; GroupDescription: "{cm:SystemG
 
 [InstallDelete]
 Type: filesandordirs; Name: "{autoprograms}\AI-DNS"
+Type: files; Name: "{app}\unins000.exe"
+Type: files; Name: "{app}\unins000.dat"
+Type: files; Name: "{app}\Удалить AI-DNS.lnk"
 
 [Files]
 Source: "{#SourceDir}\AI-DNS.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -96,6 +103,7 @@ Source: "{#SourceDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\AI-DNS"; Filename: "{app}\AI-DNS.exe"; Tasks: startmenuicon
 Name: "{autodesktop}\AI-DNS"; Filename: "{app}\AI-DNS.exe"; Tasks: desktopicon
+Name: "{app}\Uninstall AI-DNS"; Filename: "{uninstallexe}"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Mahiron-hq.AI-DNS"; Flags: dontcreatekey uninsdeletekey
@@ -114,6 +122,7 @@ const
 
 var
   WasRunning: Boolean;
+  DeleteData: Boolean;
 
 procedure AddToPath(Dir: String);
 var
@@ -250,34 +259,47 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
-var
-  Cli: String;
-  Code, Show: Integer;
 begin
   Result := True;
-  StopRunningCopies;
+  DeleteData := False;
+end;
+
+procedure InitializeUninstallProgressForm;
+begin
+  if not UninstallSilent then
+    DeleteData := MsgBox(CustomMessage('KeepData'), mbConfirmation, MB_YESNO) = IDNO;
+end;
+
+procedure RollBack;
+var
+  Cli: String;
+  Code: Integer;
+begin
   Cli := ExpandConstant('{app}\ai-dns-cli.exe');
   if not FileExists(Cli) then
     Exit;
-  if UninstallSilent then
-    Show := SW_HIDE
-  else
-    Show := SW_SHOWNORMAL;
-  if not Exec(Cli, 'disable --non-interactive', '', Show, ewWaitUntilTerminated, Code) then
+  if not UninstallSilent then
+    UninstallProgressForm.StatusLabel.Caption := CustomMessage('RollingBack');
+  if not Exec(Cli, 'disable --non-interactive', '', SW_HIDE, ewWaitUntilTerminated, Code) then
     Code := -1;
   if Code <> 0 then
   begin
     SuppressibleMsgBox(FmtMessage(CustomMessage('RollbackFailed'), [IntToStr(Code)]), mbError, MB_OK, IDOK);
-    Result := False;
+    Abort;
   end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    StopRunningCopies;
+    RollBack;
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     RemoveFromPath(ExpandConstant('{app}\bin'));
-    if SuppressibleMsgBox(CustomMessage('DeleteData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+    if DeleteData then
     begin
       DelTree(ExpandConstant('{commonappdata}\AI-DNS'), True, True, True);
       DelTree(ExpandConstant('{userappdata}\AI-DNS'), True, True, True);

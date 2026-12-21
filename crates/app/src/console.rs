@@ -480,6 +480,9 @@ pub fn main(cli: Cli) -> i32 {
     };
     let now = aidns_system::unix_now();
     let Some(command) = cli.command else {
+        if let Some(language) = explicit {
+            return save_language(platform.as_ref(), &mut state, language, lang);
+        }
         println!(
             "{}",
             text::format(lang, "Cli.Short", &[crate::config::VERSION.into()])
@@ -604,6 +607,39 @@ pub fn network(action: Action, reporter: &mut dyn Reporter) -> Option<aidns_prob
         Err(e) => {
             fail("Run.Network", Level::Fail, e.to_string());
             None
+        }
+    }
+}
+
+/// `--language` without a command makes that language the default, as in the window.
+fn save_language(
+    platform: &dyn aidns_core::platform::Platform,
+    state: &mut aidns_core::flow::SettingsState,
+    language: aidns_core::settings::Language,
+    lang: Lang,
+) -> i32 {
+    use aidns_core::settings::Language;
+    if !crate::elevate::is_elevated() {
+        eprintln!("{}", text::get(lang, "Run.NotElevated"));
+        return Outcome::Failure as i32;
+    }
+    let result = prepare(platform).and_then(|()| {
+        state.settings.language = language;
+        aidns_core::flow::save_settings(platform, state, true).map_err(|e| e.to_string())
+    });
+    match result {
+        Ok(_) => {
+            let name = match language {
+                Language::Auto => text::get(lang, "Gui.Language.Auto").to_lowercase(),
+                Language::Ru => "русский".into(),
+                Language::En => "English".into(),
+            };
+            println!("{}", text::format(lang, "Cli.LanguageSaved", &[name]));
+            Outcome::Success as i32
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            Outcome::Failure as i32
         }
     }
 }

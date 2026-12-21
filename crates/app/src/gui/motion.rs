@@ -4,7 +4,7 @@
 //! turns smoothly. The window repaints only while something is still moving. When Windows has
 //! animations turned off, everything snaps to its place at once.
 
-use eframe::egui::{self, Color32, Context, Id, LayerId, Pos2, Ui, UiBuilder};
+use eframe::egui::{self, Color32, Context, Id, LayerId, Pos2, Rect, Ui, UiBuilder};
 
 /// How long a spring takes to swing once, in seconds; it looks settled after about 1.5 of that.
 pub const PRESS: f32 = 0.14;
@@ -13,6 +13,7 @@ pub const SMOOTH: f32 = 0.38;
 pub const GENTLE: f32 = 0.5;
 
 const OFF: &str = "motion-off";
+const HOLD: &str = "motion-hold";
 
 #[derive(Debug, Clone, Copy)]
 struct Spring {
@@ -85,7 +86,12 @@ pub fn animate(ctx: &Context, id: Id, start: f32, target: f32, response: f32) ->
         spring.value = target;
         spring.velocity = 0.0;
     } else {
-        let dt = (now - spring.time).max(0.0) as f32;
+        // A spring at rest starts moving now, not when the previous frame was drawn: the window
+        // may have been idle for a while, and that pause must not count as motion.
+        let mut dt = (now - spring.time).max(0.0) as f32;
+        if spring.velocity == 0.0 {
+            dt = dt.min(1.0 / 60.0);
+        }
         (spring.value, spring.velocity) =
             settle(spring.value, spring.velocity, target, dt, response);
         if (spring.value - target).abs() < 1e-3 && spring.velocity.abs() < 1e-2 {
@@ -106,9 +112,16 @@ pub fn spring(ctx: &Context, id: Id, target: f32, response: f32) -> f32 {
     animate(ctx, id, target, target, response)
 }
 
-/// Goes from 0 to 1 when something shows up.
+/// Goes from 0 to 1 when something shows up, unless the whole screen is just being entered.
 pub fn appear(ctx: &Context, id: Id) -> f32 {
-    animate(ctx, id, 0.0, 1.0, SMOOTH)
+    let held = ctx.data(|d| d.get_temp::<u64>(Id::unique(HOLD))) == Some(ctx.cumulative_pass_nr());
+    animate(ctx, id, if held { 1.0 } else { 0.0 }, 1.0, SMOOTH)
+}
+
+/// A screen that slides in as a whole shows its parts at once instead of growing each of them.
+pub fn hold_entrances(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::unique(HOLD), pass));
 }
 
 #[derive(Clone)]
@@ -220,7 +233,16 @@ pub fn collapsible<R>(
     content: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     let share = spring(ui.ctx(), id, if open { 1.0 } else { 0.0 }, SMOOTH);
-    (share > 0.0).then(|| reveal(ui, id, share, content))
+    let top = ui.available_rect_before_wrap().left_top();
+    let result = (share > 0.0).then(|| reveal(ui, id, share, content));
+    // While opening, the view follows so the start of what opened is in sight.
+    if open && share < 1.0 {
+        let full = ui.data(|d| d.get_temp::<f32>(id.with("height")));
+        let height = full.unwrap_or(0.0).min(260.0);
+        let wanted = Rect::from_min_size(top, egui::vec2(1.0, height));
+        ui.scroll_to_rect(wanted, None);
+    }
+    result
 }
 
 /// Grows a window or modal from slightly smaller around its centre while it fades in.
