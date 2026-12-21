@@ -12,13 +12,11 @@ use tokio::time::timeout;
 use crate::Config;
 use crate::https;
 
-pub(crate) fn random_id() -> u16 {
+/// None when the system has no randomness: a guessable ID would let anyone forge the answer.
+pub(crate) fn random_id() -> Option<u16> {
     let mut bytes = [0u8; 2];
-    if getrandom::fill(&mut bytes).is_err() {
-        let nanos = Instant::now().elapsed().subsec_nanos() ^ std::process::id();
-        return nanos as u16;
-    }
-    u16::from_be_bytes(bytes)
+    getrandom::fill(&mut bytes).ok()?;
+    Some(u16::from_be_bytes(bytes))
 }
 
 fn qtype(family: Family) -> u16 {
@@ -42,8 +40,9 @@ fn result_from(response: &wire::Response, rtt: Duration) -> DnsResult {
 /// Repeats a query over TCP, for answers that did not fit into UDP.
 async fn tcp_query(config: &Config, server: IpAddr, name: &str, family: Family) -> DnsResult {
     let started = Instant::now();
-    let id = random_id();
-    let Ok(packet) = wire::build_query(name, id, qtype(family)) else {
+    let packet =
+        random_id().and_then(|id| Some((id, wire::build_query(name, id, qtype(family)).ok()?)));
+    let Some((id, packet)) = packet else {
         return DnsResult {
             error: ProbeError::Malformed,
             ..DnsResult::default()
@@ -106,8 +105,9 @@ async fn udp_batch(config: &Config, queries: &[(usize, &DnsQuery)]) -> Vec<(usiz
             if done[slot] {
                 continue;
             }
-            let id = random_id();
-            let Ok(packet) = wire::build_query(&q.name, id, qtype(q.family)) else {
+            let packet = random_id()
+                .and_then(|id| Some((id, wire::build_query(&q.name, id, qtype(q.family)).ok()?)));
+            let Some((id, packet)) = packet else {
                 done[slot] = true;
                 results[slot].1.error = ProbeError::Malformed;
                 continue;

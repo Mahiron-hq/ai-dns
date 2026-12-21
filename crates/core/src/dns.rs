@@ -126,15 +126,16 @@ pub fn parse_response(b: &[u8]) -> Result<Response, WireError> {
     for i in 0..questions {
         let (name, next) = read_name(b, p)?;
         let qtype = read_u16(b, next)?;
-        read_u16(b, next + 2)?;
-        if i == 0 {
+        let qclass = read_u16(b, next + 2)?;
+        if i == 0 && qclass == CLASS_IN {
             question = Some((name, qtype));
         }
         p = next + 4;
     }
-    let mut addresses = Vec::new();
+    // Owner name, then the address or the CNAME target.
+    let mut records: Vec<(String, Result<IpAddr, String>)> = Vec::new();
     for i in 0..(answers as usize + authority as usize + additional as usize) {
-        let (_, next) = read_name(b, p)?;
+        let (owner, next) = read_name(b, p)?;
         let rtype = read_u16(b, next)?;
         let class = read_u16(b, next + 2)?;
         let length = read_u16(b, next + 8)? as usize;
@@ -143,15 +144,25 @@ pub fn parse_response(b: &[u8]) -> Result<Response, WireError> {
             .ok_or(WireError::Malformed)?;
         if i < answers as usize && class == CLASS_IN {
             match (rtype, length) {
-                (TYPE_A, 4) => addresses.push(IpAddr::V4(Ipv4Addr::new(
-                    data[0], data[1], data[2], data[3],
-                ))),
+                (TYPE_A, 4) => records.push((
+                    owner,
+                    Ok(IpAddr::V4(Ipv4Addr::new(
+                        data[0], data[1], data[2], data[3],
+                    ))),
+                )),
                 (TYPE_AAAA, 16) => {
                     let mut octets = [0u8; 16];
                     octets.copy_from_slice(data);
-                    addresses.push(IpAddr::V6(Ipv6Addr::from(octets)));
+                    records.push((owner, Ok(IpAddr::V6(Ipv6Addr::from(octets)))));
                 }
                 (TYPE_A, _) | (TYPE_AAAA, _) => return Err(WireError::Malformed),
+                (TYPE_CNAME, _) => {
+                    let (target, end) = read_name(b, next + 10)?;
+                    if end != next + 10 + length {
+                        return Err(WireError::Malformed);
+                    }
+                    records.push((owner, Err(target)));
+                }
                 _ => {}
             }
         }
@@ -160,6 +171,10 @@ pub fn parse_response(b: &[u8]) -> Result<Response, WireError> {
     if p != b.len() {
         return Err(WireError::Malformed);
     }
+    let addresses = question
+        .as_ref()
+        .map(|(name, _)| chain(name, &records))
+        .unwrap_or_default();
     Ok(Response {
         id,
         rcode,
@@ -167,6 +182,33 @@ pub fn parse_response(b: &[u8]) -> Result<Response, WireError> {
         question,
         addresses,
     })
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim_end_matches('.')
+        .eq_ignore_ascii_case(b.trim_end_matches('.'))
+}
+
+/// The addresses that belong to `name`, following its CNAME chain; records for other names are
+/// not trusted.
+fn chain(name: &str, records: &[(String, Result<IpAddr, String>)]) -> Vec<IpAddr> {
+    let mut current = name.to_string();
+    let mut addresses = Vec::new();
+    for _ in 0..=records.len() {
+        addresses.extend(records.iter().filter_map(|(owner, data)| match data {
+            Ok(address) if same_name(owner, &current) => Some(*address),
+            _ => None,
+        }));
+        let next = records.iter().find_map(|(owner, data)| match data {
+            Err(target) if same_name(owner, &current) => Some(target.clone()),
+            _ => None,
+        });
+        match next {
+            Some(target) if !same_name(&target, name) => current = target,
+            _ => break,
+        }
+    }
+    addresses
 }
 
 /// What a resolver's answer means for a service lookup.
@@ -180,7 +222,11 @@ pub enum AnswerKind {
     PrivateOnly,
     /// No address records.
     Empty,
-    /// A non-zero response code.
+    /// The name does not exist (RCODE 3).
+    NxDomain,
+    /// The server refused to answer (RCODE 5).
+    Refused,
+    /// Any other non-zero response code.
     ServerFailure,
     /// The answer did not fit and must be repeated over TCP.
     Truncated,
@@ -192,8 +238,11 @@ pub fn classify(response: &Response) -> (AnswerKind, Vec<IpAddr>) {
     if response.truncated {
         return (AnswerKind::Truncated, Vec::new());
     }
-    if response.rcode != 0 {
-        return (AnswerKind::ServerFailure, Vec::new());
+    match response.rcode {
+        0 => {}
+        3 => return (AnswerKind::NxDomain, Vec::new()),
+        5 => return (AnswerKind::Refused, Vec::new()),
+        _ => return (AnswerKind::ServerFailure, Vec::new()),
     }
     let usable: Vec<IpAddr> = response
         .addresses
@@ -390,7 +439,47 @@ pub(crate) mod tests {
         );
         assert_eq!(make(0, false, &[]).0, AnswerKind::Empty);
         assert_eq!(make(2, false, &["1.2.3.4"]).0, AnswerKind::ServerFailure);
+        assert_eq!(make(3, false, &[]).0, AnswerKind::NxDomain);
+        assert_eq!(make(5, false, &[]).0, AnswerKind::Refused);
         assert_eq!(make(0, true, &["1.2.3.4"]).0, AnswerKind::Truncated);
+    }
+
+    #[test]
+    fn only_the_cname_chain_of_the_question_counts() {
+        let mut packet = build_query("a.test", 7, TYPE_A).unwrap();
+        packet[2] = 0x81;
+        packet[3] = 0x80;
+        packet[6..8].copy_from_slice(&4u16.to_be_bytes());
+        let name = |n: &str| -> Vec<u8> {
+            let mut out = Vec::new();
+            for label in n.split('.') {
+                out.push(label.len() as u8);
+                out.extend_from_slice(label.as_bytes());
+            }
+            out.push(0);
+            out
+        };
+        let record = |packet: &mut Vec<u8>, owner: &[u8], rtype: u16, data: &[u8]| {
+            packet.extend_from_slice(owner);
+            packet.extend_from_slice(&rtype.to_be_bytes());
+            packet.extend_from_slice(&[0, 1, 0, 0, 0, 60]);
+            packet.extend_from_slice(&(data.len() as u16).to_be_bytes());
+            packet.extend_from_slice(data);
+        };
+        record(&mut packet, &[0xC0, 12], TYPE_CNAME, &name("b.test"));
+        record(&mut packet, &name("B.test"), TYPE_A, &[1, 1, 1, 1]);
+        record(&mut packet, &name("evil.test"), TYPE_A, &[6, 6, 6, 6]);
+        record(&mut packet, &name("b.test"), TYPE_CNAME, &[0xC0, 12]);
+        let response = parse_response(&packet).unwrap();
+        assert_eq!(response.addresses, vec![ip("1.1.1.1")]);
+        assert!(matches_query(&response, 7, "a.test", TYPE_A));
+
+        let mut chaos = build_query("a.test", 8, TYPE_A).unwrap();
+        chaos[2] = 0x81;
+        let class = chaos.len() - 1;
+        chaos[class] = 3;
+        let response = parse_response(&chaos).unwrap();
+        assert!(!matches_query(&response, 8, "a.test", TYPE_A));
     }
 
     #[test]

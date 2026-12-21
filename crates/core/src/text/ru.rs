@@ -407,6 +407,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("ProbeError.Blackholed", "ответ 0.0.0.0"),
     ("ProbeError.PrivateAnswer", "частный адрес"),
     ("ProbeError.EmptyAnswer", "пустой ответ"),
+    ("ProbeError.NxDomain", "такого имени нет"),
+    ("ProbeError.Refused", "сервер отказал"),
     ("ProbeError.ServerFailure", "ошибка сервера"),
     ("ProbeError.Malformed", "повреждённый ответ"),
     ("ProbeError.ConnectTimeout", "таймаут подключения"),

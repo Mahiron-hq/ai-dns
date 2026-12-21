@@ -422,6 +422,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("ProbeError.Blackholed", "0.0.0.0 answer"),
     ("ProbeError.PrivateAnswer", "private address"),
     ("ProbeError.EmptyAnswer", "empty answer"),
+    ("ProbeError.NxDomain", "no such name"),
+    ("ProbeError.Refused", "the server refused"),
     ("ProbeError.ServerFailure", "server error"),
     ("ProbeError.Malformed", "malformed answer"),
     ("ProbeError.ConnectTimeout", "connection timed out"),

@@ -256,6 +256,8 @@ mod tests {
             E::Blackholed,
             E::PrivateAnswer,
             E::EmptyAnswer,
+            E::NxDomain,
+            E::Refused,
             E::ServerFailure,
             E::Malformed,
             E::ConnectTimeout,
@@ -283,6 +285,8 @@ mod tests {
             (A::Blackholed, E::Blackholed),
             (A::PrivateOnly, E::PrivateAnswer),
             (A::Empty, E::EmptyAnswer),
+            (A::NxDomain, E::NxDomain),
+            (A::Refused, E::Refused),
             (A::ServerFailure, E::ServerFailure),
             (A::Truncated, E::Malformed),
         ] {
