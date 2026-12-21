@@ -415,7 +415,7 @@ impl App {
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let enabled = ui.is_enabled();
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Label, enabled, format!("{name}: {state}"))
+            egui::WidgetInfo::labeled(egui::Role::Label, enabled, format!("{name}: {state}"))
         });
         let middle = rect.center().y;
         widgets::dot(ui.painter(), pos2(rect.left() + 5.0, middle), color);
@@ -456,7 +456,7 @@ impl App {
             None
         };
         self.backdrop.paint(ctx);
-        let p = if ctx.style().visuals.dark_mode {
+        let p = if ctx.global_style().visuals.dark_mode {
             super::theme::DARK
         } else {
             super::theme::LIGHT
@@ -475,7 +475,7 @@ impl App {
         let text = self.t("Gui.Found");
         let close_label = self.t("Gui.Found.Close");
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::new("secret"))
+        let response = egui::Modal::new(egui::Id::unique("secret"))
             .backdrop_color(if p.dark {
                 egui::Color32::from_black_alpha(90)
             } else {
@@ -487,7 +487,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     if let Some(texture) = &image {
-                        let natural = texture.size_vec2();
+                        let natural = texture.resolution_vec2();
                         let height = 160.0;
                         let width = height * natural.x / natural.y.max(1.0);
                         ui.add(egui::Image::new((texture.id(), egui::vec2(width, height))));

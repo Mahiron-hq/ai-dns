@@ -43,10 +43,17 @@ pub enum InitError {
     Runtime(String),
 }
 
+// ring has no post-quantum key exchange; the probes carry no secrets, and aws-lc-rs would need a C
+// toolchain for every target.
+#[allow(deprecated)]
+pub(crate) fn crypto() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// TLS that trusts what the operating system trusts. Revocation is checked where the system can;
 /// an unreachable revocation server does not fail the check.
 pub fn system_tls() -> Result<Arc<ClientConfig>, InitError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::crypto());
     let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
         .map_err(|e| InitError::Verifier(e.to_string()))?;
     let mut config = ClientConfig::builder_with_provider(provider)
@@ -282,7 +289,7 @@ pub(crate) mod tests {
     pub fn test_config_tls(port: u16, trusted: CertificateDer<'static>) -> Config {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(trusted).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::crypto());
         let mut tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
@@ -347,8 +354,8 @@ pub(crate) mod tests {
     pub async fn https_server() -> (SocketAddr, CertificateDer<'static>) {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let der = cert.cert.der().clone();
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+        let provider = Arc::new(crate::crypto());
         let server_config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
@@ -396,8 +403,8 @@ pub(crate) mod tests {
     pub async fn h2_server() -> (SocketAddr, CertificateDer<'static>) {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let der = cert.cert.der().clone();
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+        let provider = Arc::new(crate::crypto());
         let mut server_config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()

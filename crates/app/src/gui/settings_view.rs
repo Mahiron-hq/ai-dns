@@ -194,7 +194,7 @@ impl SettingsView {
             };
             let mut mode = service.mode;
             widgets::control_row(ui, &title, None, MODE_WIDTH, |ui| {
-                mode_choice(ui, lang, &ids[0], &mut mode);
+                mode_choice(ui, lang, &ids[0], &title, &mut mode);
             });
             if mode != service.mode {
                 for id in &ids {
@@ -460,12 +460,12 @@ impl SettingsView {
             ui.label(&c.domain);
             ui.horizontal(|ui| {
                 let mut mode = c.mode;
-                mode_choice(ui, lang, &format!("custom-{i}"), &mut mode);
+                mode_choice(ui, lang, &format!("custom-{i}"), &c.domain, &mut mode);
                 if mode != c.mode {
                     c.mode = mode;
                     changed = true;
                 }
-                if ui.small_button("✖").clicked() {
+                if ui.small_button("×").clicked() {
                     remove = Some(i);
                 }
             });
@@ -498,7 +498,14 @@ impl SettingsView {
             }
             None => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.text_edit_singleline(&mut self.new_domain);
+                    ui.text_edit_singleline(&mut self.new_domain)
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                t("Gui.Settings.Domains"),
+                            )
+                        });
                     if ui.button(t("Gui.Settings.Add")).clicked() {
                         let table = s.service_table();
                         match normalize_user_domain(&self.new_domain) {
@@ -540,6 +547,7 @@ impl SettingsView {
             &mut self.new_resolver,
             &mut self.message,
             "own",
+            &t("Gui.Settings.Resolvers"),
         );
         widgets::section(ui, &t("Gui.Settings.Blocked"));
         changed |= address_list(
@@ -549,18 +557,24 @@ impl SettingsView {
             &mut self.new_blocked,
             &mut self.message,
             "blocked",
+            &t("Gui.Settings.Blocked"),
         );
-        ui.label(t("Gui.Settings.Pinned"));
+        let label = ui.label(t("Gui.Settings.Pinned"));
         let before = s.pinned_provider.clone();
-        ui.text_edit_singleline(&mut s.pinned_provider);
+        ui.text_edit_singleline(&mut s.pinned_provider)
+            .labelled_by(label.id);
         if s.pinned_provider != before
             && (s.pinned_provider.is_empty()
                 || aidns_core::catalog::is_provider_id(&s.pinned_provider))
         {
             changed = true;
         }
-        ui.label(t("Gui.Settings.LogDir"));
-        if ui.text_edit_singleline(&mut s.log_directory).lost_focus() {
+        let label = ui.label(t("Gui.Settings.LogDir"));
+        if ui
+            .text_edit_singleline(&mut s.log_directory)
+            .labelled_by(label.id)
+            .lost_focus()
+        {
             changed = true;
         }
         ui.add_space(8.0);
@@ -571,7 +585,10 @@ impl SettingsView {
                 .color(palette(ui).muted),
         );
         ui.horizontal_wrapped(|ui| {
-            ui.text_edit_singleline(&mut self.import_path);
+            ui.text_edit_singleline(&mut self.import_path)
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, t("Gui.Settings.Import"))
+                });
             if ui.button(t("Gui.Settings.ImportButton")).clicked() {
                 let file = std::path::Path::new(self.import_path.trim()).join("settings.json");
                 match std::fs::read(&file)
@@ -596,15 +613,22 @@ impl SettingsView {
     }
 }
 
-fn mode_choice(ui: &mut egui::Ui, lang: Lang, id: &str, mode: &mut Mode) {
-    egui::ComboBox::from_id_salt(id)
+fn mode_choice(ui: &mut egui::Ui, lang: Lang, id: &str, name: &str, mode: &mut Mode) {
+    let shown = mode_label(lang, *mode);
+    let response = egui::ComboBox::from_id_salt(id)
         .width(MODE_WIDTH - 8.0)
-        .selected_text(mode_label(lang, *mode))
+        .selected_text(shown.clone())
         .show_ui(ui, |ui| {
             for m in [Mode::Required, Mode::Preferred, Mode::Off] {
                 ui.selectable_value(mode, m, mode_label(lang, m));
             }
-        });
+        })
+        .response;
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
+        info.current_text_value = Some(shown.clone());
+        info
+    });
 }
 
 fn address_list(
@@ -614,13 +638,14 @@ fn address_list(
     input: &mut String,
     message: &mut Option<Note>,
     id: &str,
+    name: &str,
 ) -> bool {
     let mut changed = false;
     let mut remove = None;
     for (i, a) in list.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(a.to_string());
-            if ui.small_button("✖").clicked() {
+            if ui.small_button("×").clicked() {
                 remove = Some(i);
             }
         });
@@ -634,7 +659,8 @@ fn address_list(
             egui::TextEdit::singleline(input)
                 .id_salt(id)
                 .desired_width(140.0),
-        );
+        )
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
         if ui.button(text::get(lang, "Gui.Settings.Add")).clicked() {
             match aidns_core::net::parse_public_v4(input) {
                 Some(ip) if list.len() < LIST_LIMIT && !list.contains(&ip) => {
@@ -822,7 +848,7 @@ mod tests {
             store.state.borrow().settings.custom_services[0].mode,
             Mode::Preferred
         );
-        h.get_all_by_label("✖").next().unwrap().click();
+        h.get_all_by_label("×").next().unwrap().click();
         settle(&mut h);
         assert!(store.state.borrow().settings.custom_services.is_empty());
         h.state_mut().state.settings.custom_services = (0..CUSTOM_SERVICE_LIMIT)
@@ -847,7 +873,7 @@ mod tests {
             vec!["9.9.9.9".parse::<std::net::Ipv4Addr>().unwrap()]
         );
         assert_eq!(saved.blocked_addresses.len(), 1);
-        h.get_all_by_label("✖").next().unwrap().click();
+        h.get_all_by_label("×").next().unwrap().click();
         settle(&mut h);
         assert!(store.state.borrow().settings.custom_resolvers.is_empty());
 

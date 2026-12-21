@@ -55,7 +55,7 @@ impl Backdrop {
     pub fn paint(&self, ctx: &egui::Context) {
         let resources = self.resources.clone();
         let callback = CallbackFn::new(move |info, painter| blur(&resources, info, painter));
-        let painter = ctx.layer_painter(LayerId::new(Order::Middle, Id::new("backdrop-blur")));
+        let painter = ctx.layer_painter(LayerId::new(Order::Middle, Id::unique("backdrop-blur")));
         painter.add(Shape::Callback(PaintCallback {
             rect: ctx.content_rect(),
             callback: Arc::new(callback),

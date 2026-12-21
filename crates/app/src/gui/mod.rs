@@ -485,7 +485,8 @@ impl eframe::App for App {
         self.window.flush(std::time::Instant::now(), true);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         // The window can stay white until the first input event unless a few frames are drawn.
         if ctx.cumulative_pass_nr() < 3 {
             ctx.request_repaint();
@@ -499,8 +500,8 @@ impl eframe::App for App {
         self.follow_the_window(ctx);
         self.jot_down_the_window(ctx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(16))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::central_panel(&ctx.global_style()).inner_margin(16))
+            .show(ui, |ui| {
                 widgets::column(ui, |ui| {
                     self.header(ui);
                     if let Some(version) = &self.new_version {

@@ -3,9 +3,7 @@ all-features = false
 
 [advisories]
 version = 2
-ignore = [
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.x uses the faulty AVX-512 backend only when built with nightly Rust; releases use stable" },
-]
+ignore = []
 
 [licenses]
 version = 2
@@ -18,7 +16,6 @@ allow = [
     "0BSD",
     "ISC",
     "Zlib",
-    "BSL-1.0",
     "Unicode-3.0",
     "Unlicense",
     "CDLA-Permissive-2.0",

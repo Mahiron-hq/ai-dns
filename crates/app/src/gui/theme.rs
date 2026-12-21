@@ -70,7 +70,7 @@ const SEMIBOLD: &str = "semibold";
 
 /// The semibold face for titles, once `apply_style` has registered it.
 pub fn strong(ctx: &egui::Context, size: f32) -> FontId {
-    let registered = ctx.data(|d| d.get_temp::<bool>(egui::Id::new(SEMIBOLD))) == Some(true);
+    let registered = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique(SEMIBOLD))) == Some(true);
     if registered {
         FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
     } else {
@@ -143,7 +143,7 @@ fn visuals(p: Palette) -> Visuals {
 pub fn apply_style(ctx: &egui::Context) {
     let folder = std::env::var_os("WINDIR").map(|w| std::path::PathBuf::from(w).join("Fonts"));
     ctx.set_fonts(typefaces(folder));
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SEMIBOLD), true));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SEMIBOLD), true));
     ctx.set_visuals_of(Theme::Dark, visuals(DARK));
     ctx.set_visuals_of(Theme::Light, visuals(LIGHT));
     ctx.all_styles_mut(|style| {

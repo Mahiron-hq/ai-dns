@@ -2,7 +2,7 @@
 
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Rect, Response, RichText, Sense, Shape,
-    Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use super::theme::{Palette, palette, strong};
@@ -65,7 +65,11 @@ pub fn scrolled(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
             });
         });
     let view = output.inner_rect;
-    let (above, below) = hidden_edges(output.state.offset.y, view.height(), output.content_size.y);
+    let (above, below) = hidden_edges(
+        output.state.clamped_offset().y,
+        view.height(),
+        output.content_size.y,
+    );
     let line = Stroke::new(1.0_f32, palette(ui).border);
     if above {
         ui.painter().hline(view.x_range(), view.top(), line);
@@ -130,7 +134,7 @@ fn caption_row(
     // The texts are painted, so screen readers are told what they say.
     let enabled = ui.is_enabled();
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::Label, enabled, &said.0);
+        let mut info = WidgetInfo::labeled(egui::Role::Label, enabled, &said.0);
         info.current_text_value.clone_from(&said.1);
         info
     });
@@ -168,7 +172,7 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, description: Option<&
     }
     let enabled = ui.is_enabled();
     response.widget_info(|| {
-        let mut info = WidgetInfo::selected(WidgetType::Checkbox, enabled, *on, title);
+        let mut info = WidgetInfo::selected(egui::Role::CheckBox, enabled, *on, title);
         info.current_text_value = description.map(str::to_string);
         info
     });
@@ -193,7 +197,7 @@ pub fn action_row(ui: &mut Ui, title: &str, description: Option<&str>) -> Respon
     let (_, response, place) = caption_row(ui, title, description, 16.0, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::Button, enabled, title);
+        let mut info = WidgetInfo::labeled(egui::Role::Button, enabled, title);
         info.current_text_value = description.map(str::to_string);
         info
     });
@@ -227,7 +231,7 @@ pub fn action_row_help(
     let area = Rect::from_center_size(centre, Vec2::splat(24.0));
     let mark = ui.interact(area, response.id.with("help"), Sense::click());
     let enabled = ui.is_enabled();
-    mark.widget_info(|| WidgetInfo::labeled(WidgetType::Label, enabled, help));
+    mark.widget_info(|| WidgetInfo::labeled(egui::Role::Label, enabled, help));
     let color = if mark.hovered() { p.accent } else { p.muted };
     ui.painter()
         .circle_stroke(centre, 9.0, Stroke::new(1.4_f32, color));

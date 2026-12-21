@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use base64::Engine;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{domain, net};
@@ -382,7 +382,7 @@ pub fn verify_signature(
         .decode(signature_b64.trim())
         .map_err(|_| CatalogError::Signature)?;
     let bytes: [u8; 64] = raw.try_into().map_err(|_| CatalogError::Signature)?;
-    key.verify(document, &Signature::from_bytes(&bytes))
+    key.verify_strict(document, &Signature::from_bytes(&bytes))
         .map_err(|_| CatalogError::Signature)
 }
 
@@ -583,7 +583,7 @@ mod tests {
 
     #[test]
     fn signatures() {
-        let key = SigningKey::generate(&mut rand::rngs::OsRng);
+        let key = SigningKey::from_bytes(&[7u8; 32]);
         let public = key.verifying_key().to_bytes();
         let doc = b"catalog";
         let sig = base64::engine::general_purpose::STANDARD.encode(key.sign(doc).to_bytes());
