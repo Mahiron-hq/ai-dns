@@ -136,7 +136,7 @@ impl Shared {
                 while let Some(timeline) = weak.upgrade() {
                     lock(&timeline).tick(started.elapsed());
                     drop(timeline);
-                    std::thread::sleep(Duration::from_millis(200));
+                    std::thread::sleep(Duration::from_millis(100));
                 }
             });
         }

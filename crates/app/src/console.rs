@@ -15,18 +15,28 @@ use crate::timeline::Shared;
 #[derive(Parser, Debug)]
 #[command(
     name = "ai-dns",
+    bin_name = "ai-dns",
     version,
+    disable_version_flag = true,
+    disable_help_flag = true,
+    disable_help_subcommand = true,
     about = "Smart DNS for ChatGPT, Claude, Gemini and other AI services, with exact rollback."
 )]
 pub struct Cli {
-    /// Language of the messages: auto, en or ru.
-    #[arg(long, global = true)]
+    /// Language of the messages.
+    #[arg(short, long, global = true, value_parser = ["auto", "en", "ru"], ignore_case = true)]
     pub language: Option<String>,
     /// Never wait for an answer; questions get their safe default.
-    #[arg(long, global = true)]
+    #[arg(short, long, global = true)]
     pub non_interactive: bool,
+    /// Show this help.
+    #[arg(short, long, global = true, action = clap::ArgAction::Help)]
+    help: Option<bool>,
+    /// Show the version.
+    #[arg(short = 'v', long, short_alias = 'V', action = clap::ArgAction::Version)]
+    version: Option<bool>,
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -34,32 +44,34 @@ pub enum Command {
     /// Find the best smart DNS and apply it.
     Enable {
         /// Check and rank the resolvers without changing or writing anything.
-        #[arg(long)]
+        #[arg(short, long)]
         test_only: bool,
         /// Do every check and log the changes instead of making them.
-        #[arg(long)]
+        #[arg(short, long)]
         dry_run: bool,
         /// Use the bundled provider list and the cache only.
-        #[arg(long)]
+        #[arg(short, long)]
         offline: bool,
     },
     /// Download the provider lists again and switch only if a working resolver is found.
     Update {
-        #[arg(long)]
+        /// Do every check and log the changes instead of making them.
+        #[arg(short, long)]
         dry_run: bool,
     },
     /// Roll back everything AI-DNS changed.
     Disable {
         /// Also delete commented hosts entries and reset adapters that use a smart DNS without a record, after confirmation.
-        #[arg(long)]
+        #[arg(short, long)]
         full: bool,
-        #[arg(long)]
+        /// Do every check and log the changes instead of making them.
+        #[arg(short, long)]
         dry_run: bool,
     },
     /// Show what is configured and check every service. Changes nothing.
     Status {
         /// Print the result as JSON.
-        #[arg(long)]
+        #[arg(short, long)]
         json: bool,
     },
     /// The scheduled check: status, then a notification, or Enable when repair is switched on.
@@ -68,7 +80,8 @@ pub enum Command {
     Meow,
     /// Write a diagnostic archive with personal details removed.
     Report {
-        #[arg(long)]
+        /// Where to write the archive.
+        #[arg(short, long)]
         output: Option<std::path::PathBuf>,
     },
     /// An action for the window, with JSON lines on stdin and stdout.
@@ -77,6 +90,175 @@ pub enum Command {
     /// Settings from the window, as a settings.json document on stdin.
     #[command(hide = true)]
     SaveSettings,
+    /// Turns starting with Windows on or off, for the installer.
+    #[command(hide = true)]
+    Autostart { state: String },
+}
+
+/// The language asked for on the command line, read before the line is parsed so that help and
+/// errors already use it.
+fn language_argument(args: &[std::ffi::OsString]) -> Option<String> {
+    let mut words = args
+        .iter()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned());
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        if let Some(value) = word.strip_prefix("--language=") {
+            return Some(value.to_string());
+        }
+        if word == "--language" || word == "-l" {
+            return words.next();
+        }
+        if let Some(value) = word.strip_prefix("-l").filter(|v| !v.is_empty()) {
+            return Some(value.trim_start_matches('=').to_string());
+        }
+    }
+    None
+}
+
+/// An argument and the key of its help; an empty key means the shared dry-run text.
+type ArgHelp = (&'static str, &'static str);
+
+/// The command line in the given language: descriptions, headings and the usage line.
+pub fn command(lang: Lang) -> clap::Command {
+    use clap::CommandFactory;
+    let t = |key: &str| text::get(lang, key);
+    let template = format!(
+        "{{about}}\n\n{} {{usage}}\n\n{}\n{{subcommands}}\n\n{}\n{{options}}\n",
+        t("Cli.Usage"),
+        t("Cli.Commands"),
+        t("Cli.Options")
+    );
+    let sub_template = format!(
+        "{{about}}\n\n{} {{usage}}\n\n{}\n{{options}}\n",
+        t("Cli.Usage"),
+        t("Cli.Options")
+    );
+    let dry_run = t("Cli.DryRun");
+    let mut cli = Cli::command()
+        .about(t("Cli.About"))
+        .help_template(template)
+        .override_usage(t("Cli.UsageLine"))
+        .mut_arg("language", |a| {
+            a.help(t("Cli.Language"))
+                .value_name("auto|en|ru")
+                .hide_possible_values(true)
+        })
+        .mut_arg("non_interactive", |a| a.help(t("Cli.NonInteractive")))
+        .mut_arg("help", |a| a.help(t("Cli.Help")))
+        .mut_arg("version", |a| a.help(t("Cli.Version")));
+    let subcommands: [(&str, &str, &[ArgHelp]); 6] = [
+        (
+            "enable",
+            "Cli.Enable",
+            &[
+                ("test_only", "Cli.Enable.TestOnly"),
+                ("dry_run", ""),
+                ("offline", "Cli.Enable.Offline"),
+            ],
+        ),
+        ("update", "Cli.Update", &[("dry_run", "")]),
+        (
+            "disable",
+            "Cli.Disable",
+            &[("full", "Cli.Disable.Full"), ("dry_run", "")],
+        ),
+        ("status", "Cli.Status", &[("json", "Cli.Status.Json")]),
+        ("check", "Cli.Check", &[]),
+        ("report", "Cli.Report", &[("output", "Cli.Report.Output")]),
+    ];
+    for (name, about, args) in subcommands {
+        cli = cli.mut_subcommand(name, |mut s| {
+            s = s
+                .about(t(about))
+                .help_template(sub_template.clone())
+                .override_usage(text::format(lang, "Cli.UsageCommand", &[name.to_string()]));
+            for (arg, key) in args {
+                let help = if key.is_empty() {
+                    dry_run.clone()
+                } else {
+                    t(key)
+                };
+                s = s.mut_arg(*arg, |a| a.help(help));
+            }
+            s
+        });
+    }
+    cli
+}
+
+/// A parse error in the user's language; kinds without a translation keep clap's text.
+fn parse_error(lang: Lang, error: &clap::Error) -> String {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let context = |kind| match error.get(kind) {
+        Some(ContextValue::String(s)) => s.clone(),
+        Some(ContextValue::Strings(s)) => s.join(", "),
+        _ => String::new(),
+    };
+    let message = match error.kind() {
+        ErrorKind::UnknownArgument => text::format(
+            lang,
+            "Cli.Error.Unknown",
+            &[context(ContextKind::InvalidArg)],
+        ),
+        ErrorKind::InvalidSubcommand => text::format(
+            lang,
+            "Cli.Error.Command",
+            &[context(ContextKind::InvalidSubcommand)],
+        ),
+        ErrorKind::InvalidValue if context(ContextKind::InvalidValue).is_empty() => text::format(
+            lang,
+            "Cli.Error.NoValue",
+            &[context(ContextKind::InvalidArg)],
+        ),
+        ErrorKind::InvalidValue => text::format(
+            lang,
+            "Cli.Error.Value",
+            &[
+                context(ContextKind::InvalidValue),
+                context(ContextKind::InvalidArg),
+                context(ContextKind::ValidValue),
+            ],
+        ),
+        _ => {
+            let rendered = error.render().to_string();
+            let first = rendered.lines().next().unwrap_or_default();
+            first.trim_start_matches("error: ").to_string()
+        }
+    };
+    format!(
+        "{}\n{}",
+        text::format(lang, "Cli.Error", &[message]),
+        text::get(lang, "Cli.Error.More")
+    )
+}
+
+/// Parses the command line and runs it; returns the exit code.
+pub fn run(args: Vec<std::ffi::OsString>) -> i32 {
+    use clap::FromArgMatches;
+    use clap::error::ErrorKind;
+    let explicit = language_argument(&args).and_then(|l| crate::lang::parse(&l));
+    let configured = runner::settings(aidns_system::current().as_ref())
+        .settings
+        .language;
+    let lang = crate::lang::resolve(explicit, configured);
+    let parsed = command(lang)
+        .try_get_matches_from(args)
+        .and_then(|m| Cli::from_arg_matches(&m));
+    match parsed {
+        Ok(cli) => main(cli),
+        Err(e) if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) => {
+            print!("{}", e.render());
+            0
+        }
+        Err(e) => {
+            eprintln!("{}", parse_error(lang, &e));
+            2
+        }
+    }
 }
 
 pub struct ConsoleReporter {
@@ -202,6 +384,7 @@ enum Plan {
     Check,
     Report(Option<std::path::PathBuf>),
     SaveSettings,
+    Autostart(bool),
     Invalid(String),
 }
 
@@ -261,6 +444,13 @@ fn plan(command: Command, now: u64) -> Plan {
             };
         }
         Command::SaveSettings => return Plan::SaveSettings,
+        Command::Autostart { state } => {
+            return match state.as_str() {
+                "on" => Plan::Autostart(true),
+                "off" => Plan::Autostart(false),
+                _ => Plan::Invalid(format!("unknown autostart state {state}")),
+            };
+        }
     };
     Plan::Run {
         action,
@@ -289,9 +479,16 @@ pub fn main(cli: Cli) -> i32 {
         input: Box::new(std::io::BufReader::new(std::io::stdin())),
     };
     let now = aidns_system::unix_now();
-    let status_json = matches!(cli.command, Command::Status { json: true });
+    let Some(command) = cli.command else {
+        println!(
+            "{}",
+            text::format(lang, "Cli.Short", &[crate::config::VERSION.into()])
+        );
+        return 0;
+    };
+    let status_json = matches!(command, Command::Status { json: true });
     reporter.quiet = status_json;
-    let (action, options, delegated) = match plan(cli.command, now) {
+    let (action, options, delegated) = match plan(command, now) {
         Plan::Run {
             action,
             options,
@@ -306,6 +503,19 @@ pub fn main(cli: Cli) -> i32 {
             return crate::report::write_report(platform.as_ref(), output, lang);
         }
         Plan::SaveSettings => return save_settings(platform.as_ref(), &mut state, lang),
+        Plan::Autostart(on) => {
+            let running = crate::schedule::is_on(platform.as_ref());
+            let wanted = crate::schedule::wanted(&state.settings, running);
+            let result =
+                crate::autostart::set(on, lang).and_then(|()| crate::schedule::apply(wanted, lang));
+            return match result {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("{e}");
+                    Outcome::Failure as i32
+                }
+            };
+        }
         Plan::Invalid(problem) => {
             eprintln!("{problem}");
             return Outcome::Failure as i32;
@@ -455,7 +665,7 @@ mod tests {
         let cli =
             Cli::try_parse_from(["ai-dns", "--language", "ru", "enable", "--test-only"]).unwrap();
         assert!(matches!(
-            cli.command,
+            cli.command.unwrap(),
             Command::Enable {
                 test_only: true,
                 ..
@@ -463,6 +673,80 @@ mod tests {
         ));
         assert!(Cli::try_parse_from(["ai-dns", "status", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["ai-dns", "frobnicate"]).is_err());
+        let short =
+            Cli::try_parse_from(["ai-dns", "-n", "-l", "RU", "disable", "-f", "-d"]).unwrap();
+        assert!(short.non_interactive && short.language.as_deref() == Some("RU"));
+        assert!(matches!(
+            short.command,
+            Some(Command::Disable {
+                full: true,
+                dry_run: true
+            })
+        ));
+        assert!(
+            Cli::try_parse_from(["ai-dns", "-l", "ru"])
+                .unwrap()
+                .command
+                .is_none()
+        );
+        for lang in [Lang::En, Lang::Ru] {
+            command(lang).debug_assert();
+            let help = command(lang).render_help().to_string();
+            assert!(help.contains(&text::get(lang, "Cli.Enable")), "{help}");
+            assert!(!help.contains("Print help"), "{help}");
+        }
+        let version = command(Lang::En)
+            .try_get_matches_from(["ai-dns", "-v"])
+            .unwrap_err();
+        assert_eq!(version.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert!(
+            version
+                .render()
+                .to_string()
+                .contains(crate::config::VERSION)
+        );
+    }
+
+    #[test]
+    fn the_language_is_read_before_parsing() {
+        let words =
+            |line: &str| -> Vec<std::ffi::OsString> { line.split(' ').map(Into::into).collect() };
+        assert_eq!(
+            language_argument(&words("ai-dns --language ru")).as_deref(),
+            Some("ru")
+        );
+        assert_eq!(
+            language_argument(&words("ai-dns status --language=en")).as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            language_argument(&words("ai-dns -l ru status")).as_deref(),
+            Some("ru")
+        );
+        assert_eq!(
+            language_argument(&words("ai-dns -lru")).as_deref(),
+            Some("ru")
+        );
+        assert_eq!(language_argument(&words("ai-dns --language")), None);
+        assert_eq!(language_argument(&words("ai-dns -- --language ru")), None);
+        assert_eq!(language_argument(&words("ai-dns status")), None);
+    }
+
+    #[test]
+    fn parse_errors_speak_the_users_language() {
+        let error = |args: &[&str]| {
+            let e = command(Lang::Ru).try_get_matches_from(args).unwrap_err();
+            parse_error(Lang::Ru, &e)
+        };
+        assert!(error(&["ai-dns", "--frob"]).contains("неизвестный параметр «--frob»"));
+        assert!(error(&["ai-dns", "frob"]).contains("неизвестная команда «frob»"));
+        assert!(error(&["ai-dns", "--language"]).contains("нужно значение"));
+        let wrong = error(&["ai-dns", "--language", "de"]);
+        assert!(
+            wrong.contains("«de»") && wrong.contains("auto, en, ru"),
+            "{wrong}"
+        );
+        assert!(error(&["ai-dns", "-x"]).ends_with("ai-dns --help"));
     }
 
     #[test]
@@ -555,7 +839,7 @@ mod tests {
     fn planned(args: &[&str]) -> Plan {
         let cli =
             Cli::try_parse_from(std::iter::once("ai-dns").chain(args.iter().copied())).unwrap();
-        plan(cli.command, 42)
+        plan(cli.command.unwrap(), 42)
     }
 
     #[test]
@@ -586,6 +870,15 @@ mod tests {
         assert!(matches!(planned(&["meow"]), Plan::Meow));
         assert!(matches!(planned(&["check"]), Plan::Check));
         assert!(matches!(planned(&["save-settings"]), Plan::SaveSettings));
+        assert!(matches!(
+            planned(&["autostart", "on"]),
+            Plan::Autostart(true)
+        ));
+        assert!(matches!(
+            planned(&["autostart", "off"]),
+            Plan::Autostart(false)
+        ));
+        assert!(matches!(planned(&["autostart", "maybe"]), Plan::Invalid(_)));
         assert!(matches!(
             planned(&["report", "--output", "x.zip"]),
             Plan::Report(Some(_))

@@ -922,4 +922,72 @@ pub const TABLE: &[(&str, &str)] = &[
     ),
     ("Gui.Time.Seconds", "{0} s"),
     ("Rollback.PolicyRemoved", "Browser setting removed: {0}"),
+    (
+        "Cli.About",
+        "Smart DNS for ChatGPT, Claude, Gemini and other AI services, with exact rollback.",
+    ),
+    ("Cli.Usage", "Usage:"),
+    (
+        "Cli.UsageLine",
+        "ai-dns [options] <command> [command options]",
+    ),
+    ("Cli.Commands", "Commands:"),
+    ("Cli.Options", "Options:"),
+    ("Cli.Language", "Language of the messages: auto, en or ru"),
+    (
+        "Cli.NonInteractive",
+        "Never wait for an answer: questions get their safe default",
+    ),
+    ("Cli.Help", "Show this help"),
+    ("Cli.Version", "Show the version"),
+    (
+        "Cli.DryRun",
+        "Do every check and log the changes instead of making them",
+    ),
+    ("Cli.Enable", "Find the best smart DNS and apply it"),
+    (
+        "Cli.Enable.TestOnly",
+        "Check and rank the resolvers without changing or writing anything",
+    ),
+    (
+        "Cli.Enable.Offline",
+        "Use the bundled provider list and the cache only",
+    ),
+    (
+        "Cli.Update",
+        "Download the provider lists again and switch only if a working resolver is found",
+    ),
+    ("Cli.Disable", "Roll back everything AI-DNS changed"),
+    (
+        "Cli.Disable.Full",
+        "Also delete commented hosts entries and reset adapters that use a smart DNS without a record, after confirmation",
+    ),
+    (
+        "Cli.Status",
+        "Show what is configured and check every service; changes nothing",
+    ),
+    ("Cli.Status.Json", "Print the result as JSON"),
+    (
+        "Cli.Check",
+        "The scheduled check: status, then a notification, or Enable when repair is on",
+    ),
+    (
+        "Cli.Report",
+        "Write a diagnostic archive with personal details removed",
+    ),
+    ("Cli.Report.Output", "Where to write the archive"),
+    (
+        "Cli.Short",
+        "AI-DNS {0}: smart DNS for AI services.\n\n  ai-dns enable     find a working resolver and apply it\n  ai-dns disable    roll back everything AI-DNS changed\n  ai-dns status     check the services, change nothing\n  ai-dns update     look for a better resolver\n  ai-dns report     write a diagnostic archive\n\nAll commands and options: ai-dns --help",
+    ),
+    ("Cli.Error", "error: {0}"),
+    ("Cli.Error.Unknown", "unknown option '{0}'"),
+    ("Cli.Error.Command", "unknown command '{0}'"),
+    ("Cli.Error.NoValue", "{0} needs a value"),
+    (
+        "Cli.Error.Value",
+        "'{0}' is not a value for {1}; possible values: {2}",
+    ),
+    ("Cli.Error.More", "All commands and options: ai-dns --help"),
+    ("Cli.UsageCommand", "ai-dns {0} [options]"),
 ];

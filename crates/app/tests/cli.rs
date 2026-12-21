@@ -51,3 +51,31 @@ fn status_prints_json() {
     let status: serde_json::Value = serde_json::from_str(text[start..].trim()).unwrap();
     assert!(status.get("services").is_some(), "{status}");
 }
+
+fn bare(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ai-dns-cli"))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn no_command_shows_the_short_help() {
+    let out = bare(&["--language", "ru"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("ai-dns enable") && text.contains("ai-dns --help"),
+        "{text}"
+    );
+    let out = bare(&["-v"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains(env!("CARGO_PKG_VERSION")));
+    let out = bare(&["--language", "en", "--help"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Commands:"));
+    let out = bare(&["--language", "ru", "--frob"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("неизвестный параметр"));
+}
