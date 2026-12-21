@@ -14,15 +14,46 @@ use crate::console::ConsoleReporter;
 use crate::runner::{self, Action, Context};
 use crate::timeline::{Shared, Timeline};
 
+/// Root runs the timer, so the program and every folder above it must be changeable by root only.
+#[cfg(target_os = "linux")]
+fn root_only(exe: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut current = Some(exe);
+    while let Some(p) = current {
+        let meta = std::fs::symlink_metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if meta.uid() != 0 || meta.mode() & 0o022 != 0 || meta.file_type().is_symlink() {
+            return Err(format!(
+                "{}: the timer runs only a program that only root can change; install AI-DNS from its package",
+                p.display()
+            ));
+        }
+        current = p.parent();
+    }
+    Ok(())
+}
+
+/// Quotes a path for an ExecStart line.
+#[cfg(any(target_os = "linux", test))]
+fn unit_quote(path: &str) -> String {
+    let escaped = path
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    format!("\"{escaped}\"")
+}
+
 /// Creates or replaces the systemd timer.
 #[cfg(target_os = "linux")]
 fn register(hours: u32) -> Result<(), String> {
     let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
         .map_err(|e| e.to_string())?
         .with_file_name("ai-dns");
+    let exe = std::fs::canonicalize(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    root_only(&exe)?;
     let service = format!(
         "[Unit]\nDescription=AI-DNS check\nAfter=network-online.target\n\n[Service]\nType=oneshot\nExecStart={} check --non-interactive\n",
-        exe.display()
+        unit_quote(&exe.to_string_lossy())
     );
     let timer = format!(
         "[Unit]\nDescription=AI-DNS check\n\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec={hours}h\n\n[Install]\nWantedBy=timers.target\n"
@@ -323,6 +354,23 @@ pub fn report_check(result: CheckResult, lang: Lang) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unit_paths_are_quoted() {
+        assert_eq!(unit_quote("/usr/bin/ai-dns"), "\"/usr/bin/ai-dns\"");
+        assert_eq!(unit_quote("/opt/a b/%n\"x"), "\"/opt/a b/%%n\\\"x\"");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_timer_runs_only_programs_root_alone_can_change() {
+        let shell = std::fs::canonicalize("/bin/sh").unwrap();
+        assert!(root_only(&shell).is_ok(), "{shell:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("ai-dns");
+        std::fs::write(&exe, b"").unwrap();
+        assert!(root_only(&exe).is_err());
+    }
 
     #[test]
     fn tasks_are_wanted_only_while_on() {
