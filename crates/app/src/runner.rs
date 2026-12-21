@@ -182,8 +182,6 @@ pub fn run(
         let ledger = load_ledger(platform).ok()?;
         (writes && finished && known).then(|| status::after_action(platform, &ledger, verified))
     });
-    // The PowerShell kept for speed is not needed between runs.
-    aidns_system::release();
     if writes {
         let on = crate::schedule::is_on(platform);
         if let Err(e) = (context.schedule)(crate::schedule::wanted(&state.settings, on), lang) {

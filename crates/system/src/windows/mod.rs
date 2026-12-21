@@ -1,10 +1,9 @@
-//! Windows: native reads of adapters and routes, the registry for policies and the DnsClient
-//! cmdlets for DNS servers, IPv6 bindings, NRPT and DNS-over-HTTPS.
+//! Windows: native reads of adapters and routes, the registry for policies and CIM for DNS
+//! servers, IPv6 bindings, NRPT and DNS-over-HTTPS.
 
+mod cim;
 mod native;
 pub mod paths;
-mod powershell;
-pub use powershell::release;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -15,7 +14,6 @@ use aidns_core::platform::{
     Adapter, Capabilities, DohEntry, NrptRule, Platform, PlatformKind, ProcessInfo, Route,
     ServiceInfo, SysError, SysResult,
 };
-use serde_json::{Value, json};
 use winreg::RegKey;
 use winreg::enums::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, KEY_WRITE, REG_DWORD,
@@ -87,17 +85,6 @@ fn registry_string(path: &str, name: &str) -> Option<String> {
         .ok()?
         .get_value::<String, _>(name)
         .ok()
-}
-
-fn strings(value: &Value) -> Vec<String> {
-    match value {
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect(),
-        Value::String(s) => vec![s.clone()],
-        _ => Vec::new(),
-    }
 }
 
 impl WindowsPlatform {
@@ -229,27 +216,25 @@ impl Platform for WindowsPlatform {
     fn set_static_dns(&self, adapter: &str, v4: &[IpAddr], v6: &[IpAddr]) -> SysResult<()> {
         let index = self.adapter_index(adapter)?;
         let servers: Vec<String> = v4.iter().chain(v6).map(ToString::to_string).collect();
-        powershell::call("set_dns", json!({ "index": index, "servers": servers })).map(|_| ())
+        cim::set_dns(index, servers)
     }
 
     fn set_ipv6(&self, adapter: &str, enabled: bool) -> SysResult<()> {
-        powershell::call("ipv6", json!({ "guid": adapter, "enabled": enabled })).map(|_| ())
+        let found = native::adapters()?
+            .into_iter()
+            .find(|a| a.guid.eq_ignore_ascii_case(adapter))
+            .ok_or_else(|| failed(format!("adapter {adapter} not found")))?;
+        cim::set_ipv6(found.guid, found.name, found.description, enabled)
     }
 
     fn nrpt_rules(&self) -> SysResult<Vec<NrptRule>> {
-        let value = powershell::call("nrpt_list", json!({}))?;
-        Ok(value
-            .as_array()
+        Ok(cim::nrpt_rules()?
             .into_iter()
-            .flatten()
             .map(|r| NrptRule {
-                id: r["Name"].as_str().unwrap_or_default().to_string(),
-                namespaces: strings(&r["Namespace"]),
-                servers: strings(&r["NameServers"])
-                    .iter()
-                    .filter_map(|s| s.parse().ok())
-                    .collect(),
-                comment: r["Comment"].as_str().unwrap_or_default().to_string(),
+                id: r.name,
+                namespaces: r.namespaces,
+                servers: r.servers.iter().filter_map(|s| s.parse().ok()).collect(),
+                comment: r.comment,
             })
             .collect())
     }
@@ -261,45 +246,35 @@ impl Platform for WindowsPlatform {
         comment: &str,
     ) -> SysResult<String> {
         let servers: Vec<String> = servers.iter().map(ToString::to_string).collect();
-        let value = powershell::call(
-            "nrpt_add",
-            json!({ "namespaces": namespaces, "servers": servers, "comment": comment }),
-        )?;
-        value
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| failed("the new rule has no name"))
+        cim::add_nrpt(namespaces.to_vec(), servers, comment.to_string())
     }
 
     fn remove_nrpt(&self, id: &str) -> SysResult<()> {
-        powershell::call("nrpt_remove", json!({ "name": id })).map(|_| ())
+        cim::remove_nrpt(id.to_string())
     }
 
     fn doh_entries(&self) -> SysResult<Vec<DohEntry>> {
         if !self.capabilities().doh {
             return Ok(Vec::new());
         }
-        let value = powershell::call("doh_list", json!({}))?;
-        Ok(value
-            .as_array()
+        Ok(cim::doh_entries()?
             .into_iter()
-            .flatten()
             .filter_map(|e| {
                 Some(DohEntry {
-                    address: e["ServerAddress"].as_str()?.parse().ok()?,
-                    template: e["DohTemplate"].as_str().unwrap_or_default().to_string(),
-                    fallback_to_udp: e["AllowFallbackToUdp"].as_bool().unwrap_or(true),
+                    address: e.address.parse().ok()?,
+                    template: e.template,
+                    fallback_to_udp: e.fallback,
                 })
             })
             .collect())
     }
 
     fn add_doh(&self, address: IpAddr, template: &str, fallback_to_udp: bool) -> SysResult<()> {
-        powershell::call("doh_add", json!({ "address": address.to_string(), "template": template, "fallback": fallback_to_udp })).map(|_| ())
+        cim::add_doh(address.to_string(), template.to_string(), fallback_to_udp)
     }
 
     fn remove_doh(&self, address: IpAddr) -> SysResult<()> {
-        powershell::call("doh_remove", json!({ "address": address.to_string() })).map(|_| ())
+        cim::remove_doh(address.to_string())
     }
 
     fn policy(&self, key: &str, name: &str) -> SysResult<Option<RegValue>> {
@@ -403,7 +378,7 @@ impl Platform for WindowsPlatform {
     }
 
     fn flush_dns(&self) -> SysResult<()> {
-        powershell::call("flush", json!({})).map(|_| ())
+        cim::flush()
     }
 
     fn drop_connections(&self, addresses: &[IpAddr]) -> SysResult<usize> {
@@ -688,7 +663,5 @@ mod tests {
                 "8.8.8.8".parse().unwrap()
             ]
         );
-        assert_eq!(strings(&json!("a")), vec!["a"]);
-        assert!(strings(&json!(1)).is_empty());
     }
 }

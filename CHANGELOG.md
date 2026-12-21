@@ -29,6 +29,8 @@ All notable changes to this project are documented here. The format follows
 - The hidden picture is 2048 px, decoded in the background, and encrypted with XChaCha20-Poly1305;
   its key is no longer in the repository.
 - Windows folders come from the system instead of environment variables.
+- Windows: DNS servers, IPv6, NRPT rules and DNS-over-HTTPS are changed through CIM directly;
+  PowerShell is no longer started, which saved about a second on every action.
 
 ### Fixed
 
