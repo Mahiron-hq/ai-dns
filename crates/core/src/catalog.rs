@@ -34,6 +34,10 @@ pub struct Catalog {
     pub retired: Vec<Ipv4Addr>,
     /// The "updated" date of the document, YYYY-MM-DD.
     pub updated: Option<String>,
+    /// Grows with every signed release; 0 when the document has none.
+    pub serial: u64,
+    /// The last day the document may be trusted, YYYY-MM-DD.
+    pub expires: Option<String>,
     /// Entries or fields that were dropped, for the log.
     pub issues: Vec<String>,
 }
@@ -198,6 +202,12 @@ pub fn parse_catalog(document: &[u8], source: &str) -> Result<Catalog, CatalogEr
             .and_then(|v| v.as_str())
             .filter(|d| is_date(d))
             .map(str::to_string),
+        serial: object.get("serial").and_then(|v| v.as_u64()).unwrap_or(0),
+        expires: object
+            .get("expires")
+            .and_then(|v| v.as_str())
+            .filter(|d| is_date(d))
+            .map(str::to_string),
         ..Catalog::default()
     };
     let entries = object
@@ -244,6 +254,21 @@ pub fn parse_catalog(document: &[u8], source: &str) -> Result<Catalog, CatalogEr
         }
     }
     Ok(catalog)
+}
+
+/// The UTC day of a Unix time, YYYY-MM-DD.
+pub fn date_of(unix: u64) -> String {
+    // Days to a civil date, after Howard Hinnant's algorithm.
+    let z = (unix / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn is_date(text: &str) -> bool {

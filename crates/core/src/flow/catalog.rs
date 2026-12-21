@@ -97,17 +97,36 @@ fn cache_path(deps: &Deps, feed: &Feed) -> String {
     data_file(deps.platform, &format!("cache/feed-{}.json", feed.id))
 }
 
+/// What a signed list must at least be: no older than one already seen, and not expired.
+#[derive(Debug, Clone, Copy)]
+struct Floor<'a> {
+    serial: u64,
+    today: &'a str,
+}
+
 fn parse_feed(
     deps: &Deps,
     feed: &Feed,
     content: &[u8],
     signature: Option<&str>,
+    floor: Floor,
 ) -> Result<Catalog, String> {
     let parsed = match feed.format {
         Format::SignedJson => {
             catalog::verify_signature(content, signature.unwrap_or(""), &deps.catalog_key)
                 .map_err(|e| e.to_string())?;
-            catalog::parse_catalog(content, feed.id)
+            let parsed = catalog::parse_catalog(content, feed.id).map_err(|e| e.to_string())?;
+            // A signed list stays valid forever, so an old one could be served again.
+            if parsed.serial < floor.serial {
+                return Err(format!(
+                    "serial {} is older than {}",
+                    parsed.serial, floor.serial
+                ));
+            }
+            if let Some(expires) = parsed.expires.as_deref().filter(|e| *e < floor.today) {
+                return Err(format!("expired on {expires}"));
+            }
+            Ok(parsed)
         }
         Format::DnsSwitch => catalog::parse_dnsswitch(content, feed.id),
     }
@@ -119,7 +138,12 @@ fn parse_feed(
     }
 }
 
-fn read_cache(deps: &mut Deps, feed: &Feed, now: u64) -> Option<(Catalog, CacheState)> {
+fn read_cache(
+    deps: &mut Deps,
+    feed: &Feed,
+    now: u64,
+    floor: Floor,
+) -> Option<(Catalog, CacheState)> {
     let bytes = deps.platform.read_file(&cache_path(deps, feed)).ok()??;
     let cache: CacheFile = serde_json::from_slice(&bytes).ok()?;
     let age = Duration::from_secs(now.saturating_sub(cache.fetched));
@@ -128,7 +152,7 @@ fn read_cache(deps: &mut Deps, feed: &Feed, now: u64) -> Option<(Catalog, CacheS
         return None;
     }
     let content = decode_bytes(&cache.content)?;
-    match parse_feed(deps, feed, &content, cache.signature.as_deref()) {
+    match parse_feed(deps, feed, &content, cache.signature.as_deref(), floor) {
         Ok(c) => Some((c, state)),
         Err(e) => {
             deps.trace(format!("feed {}: cache rejected: {e}", feed.id));
@@ -155,6 +179,7 @@ pub fn assemble(
 ) -> Result<Assembled, String> {
     let bundled =
         catalog::parse_catalog(deps.bundled_catalog, "bundled").map_err(|e| e.to_string())?;
+    let bundled_serial = bundled.serial;
     let mut lists = vec![bundled.providers];
     let mut retired = bundled.retired;
     let mut results = Vec::new();
@@ -163,7 +188,18 @@ pub fn assemble(
         feeds.push(DNSSWITCH_FEED);
     }
     for feed in &feeds {
-        let cached = read_cache(deps, feed, options.now);
+        let today = catalog::date_of(options.now);
+        let floor = Floor {
+            serial: bundled_serial,
+            today: &today,
+        };
+        let cached = read_cache(deps, feed, options.now, floor);
+        let floor = Floor {
+            serial: cached
+                .as_ref()
+                .map_or(floor.serial, |(c, _)| c.serial.max(floor.serial)),
+            ..floor
+        };
         let fresh = matches!(cached, Some((_, CacheState::Fresh)));
         let mut parsed: Option<(Catalog, Origin)> = cached
             .as_ref()
@@ -200,7 +236,7 @@ pub fn assemble(
                 } else {
                     None
                 };
-                match parse_feed(deps, feed, &body.content, signature.as_deref()) {
+                match parse_feed(deps, feed, &body.content, signature.as_deref(), floor) {
                     Ok(c) => {
                         if !options.read_only {
                             let cache = CacheFile {
@@ -370,6 +406,40 @@ pub(crate) mod tests {
         })
         .unwrap();
         assert_eq!(future.feeds[0].origin, Origin::Unavailable);
+    }
+
+    #[test]
+    fn older_or_expired_lists_are_refused() {
+        let doc = |serial: u64, expires: &str| {
+            format!(
+                r#"{{"schemaVersion":1,"serial":{serial},"expires":"{expires}","providers":[{{"id":"beta","name":"Beta","ipv4":["8.8.2.2"]}}]}}"#
+            )
+        };
+        let platform = FakePlatform::windows(State::default());
+        let fetch = |content: &str, now: u64| {
+            let net = TestNet::default();
+            net.fetches.borrow_mut().extend([
+                ok(content.as_bytes()),
+                ok(sign(content.as_bytes()).as_bytes()),
+            ]);
+            deps_with(&platform, &net, |d| {
+                assemble(d, &Settings::default(), &options(true, false, false, now))
+            })
+            .unwrap()
+            .feeds[0]
+                .origin
+        };
+        // 2027-01-01 is day 20819.
+        let day = 20_819 * 86_400;
+        assert_eq!(catalog::date_of(day), "2027-01-01");
+        assert_eq!(catalog::date_of(0), "1970-01-01");
+        assert_eq!(catalog::date_of(19_782 * 86_400 + 86_399), "2024-02-29");
+        assert_eq!(catalog::date_of(47_541 * 86_400), "2100-03-01");
+        assert_eq!(fetch(&doc(5, "2027-03-01"), day), Origin::Remote);
+        // The cached serial 5 is the floor now: 4 falls back to the cache.
+        assert_eq!(fetch(&doc(4, "2027-03-01"), day), Origin::Cache);
+        assert_eq!(fetch(&doc(6, "2027-03-01"), day), Origin::Remote);
+        assert_eq!(fetch(&doc(7, "2026-12-31"), day), Origin::Cache);
     }
 
     #[test]

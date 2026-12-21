@@ -68,10 +68,50 @@ fn keygen() -> Result<(), String> {
     Ok(())
 }
 
+/// Days a signed list stays trusted.
+const CATALOG_LIFETIME_DAYS: u64 = 90;
+
+/// Sets "updated" to today, "expires" to today plus the lifetime and "serial" one higher, keeping
+/// the rest of the text as it is.
+fn stamp_catalog(text: &str, now: u64) -> Result<String, String> {
+    let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let serial = root.get("serial").and_then(|v| v.as_u64()).unwrap_or(0) + 1;
+    let today = aidns_core::catalog::date_of(now);
+    let expires = aidns_core::catalog::date_of(now + CATALOG_LIFETIME_DAYS * 86_400);
+    let mut lines = Vec::new();
+    let mut stamped = false;
+    for line in text.lines() {
+        let key = line.trim_start();
+        if key.starts_with("\"serial\":") || key.starts_with("\"expires\":") {
+            continue;
+        }
+        if key.starts_with("\"updated\":") {
+            let indent = &line[..line.len() - key.len()];
+            lines.push(format!("{indent}\"updated\": \"{today}\","));
+            lines.push(format!("{indent}\"serial\": {serial},"));
+            lines.push(format!("{indent}\"expires\": \"{expires}\","));
+            stamped = true;
+            continue;
+        }
+        lines.push(line.to_string());
+    }
+    if !stamped {
+        return Err("the catalog has no \"updated\" line".into());
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    Ok(out)
+}
+
 fn sign_catalog() -> Result<(), String> {
     let root = repo_root();
     let catalog = root.join("catalog").join("providers.json");
-    let content = fs::read(&catalog).map_err(|e| format!("{}: {e}", catalog.display()))?;
+    let text = fs::read_to_string(&catalog).map_err(|e| format!("{}: {e}", catalog.display()))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    let content = stamp_catalog(&text, now)?.into_bytes();
     let parsed =
         aidns_core::catalog::parse_catalog(&content, "catalog").map_err(|e| e.to_string())?;
     if !parsed.issues.is_empty() {
@@ -87,10 +127,13 @@ fn sign_catalog() -> Result<(), String> {
         format!("{signature}\n"),
     )
     .map_err(|e| e.to_string())?;
+    fs::write(&catalog, &content).map_err(|e| e.to_string())?;
     fs::write(root.join("src").join("providers.json"), &content).map_err(|e| e.to_string())?;
     println!(
-        "Signed {} providers; src/providers.json updated for AI-DNS 1.x.",
-        parsed.providers.len()
+        "Signed {} providers, serial {}, trusted until {}; src/providers.json updated for AI-DNS 1.x.",
+        parsed.providers.len(),
+        parsed.serial,
+        parsed.expires.as_deref().unwrap_or("?")
     );
     Ok(())
 }
@@ -336,5 +379,23 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_signed_catalog_gets_a_higher_serial_and_a_new_expiry() {
+        let text =
+            "{\n  \"schemaVersion\": 1,\n  \"updated\": \"2026-12-01\",\n  \"providers\": []\n}\n";
+        let day = 20_819 * 86_400;
+        let once = super::stamp_catalog(text, day).unwrap();
+        assert!(once.contains(
+            "  \"updated\": \"2027-01-01\",\n  \"serial\": 1,\n  \"expires\": \"2027-04-01\",\n"
+        ));
+        let twice = super::stamp_catalog(&once, day).unwrap();
+        assert!(twice.contains("\"serial\": 2,") && !twice.contains("\"serial\": 1,"));
+        assert_eq!(twice.matches("expires").count(), 1);
+        assert!(super::stamp_catalog("{}", day).is_err());
     }
 }

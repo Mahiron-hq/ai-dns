@@ -9,6 +9,16 @@
     "$schema": { "type": "string" },
     "schemaVersion": { "const": 1 },
     "updated": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "serial": {
+      "description": "Grows with every signed release of the list; AI-DNS refuses a lower one than it has seen.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "expires": {
+      "description": "After this day AI-DNS no longer trusts the downloaded list.",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
     "providers": {
       "type": "array",
       "maxItems": 512,
