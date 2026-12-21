@@ -45,7 +45,10 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 
 <div align="center">
 
-<a href="docs/demo-ru.gif"><img src="docs/demo-ru.gif" width="360" alt="Окно AI-DNS: включение, результат и настройки"></a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-app-ru-dark.gif">
+  <img src="docs/demo-app-ru-light.gif" width="370" alt="Окно AI-DNS: включение, настройки и выключение">
+</picture>
 
 </div>
 
@@ -154,7 +157,15 @@ AI-сервисами, открытую страницу достаточно о
 
 <div align="center">
 
-<a href="docs/demo-cli-ru.gif"><img src="docs/demo-cli-ru.gif" width="640" alt="Запуск ai-dns enable в консоли"></a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-windows-ru-dark.gif">
+  <img src="docs/demo-windows-ru-light.gif" width="640" alt="ai-dns enable, check и disable в Windows Terminal">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-linux-ru-dark.gif">
+  <img src="docs/demo-linux-ru-light.gif" width="640" alt="ai-dns enable, check и disable в Linux">
+</picture>
 
 </div>
 
@@ -286,6 +297,15 @@ programs changed.
 > your provider resets connections by site name (DPI filtering), DNS cannot help, and AI-DNS says
 > so.
 
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-app-en-dark.gif">
+  <img src="docs/demo-app-en-light.gif" width="370" alt="The AI-DNS window: turning on, settings and turning off">
+</picture>
+
+</div>
+
 ### Contents
 
 - [Features](#features)
@@ -388,6 +408,20 @@ portable Windows archive). The installer puts `ai-dns.exe` in its `bin` folder a
 option is ticked, adds the folder to the system `PATH` so `ai-dns` works in any console; uninstall
 removes the entry. Without a command `ai-dns` prints a short help, `ai-dns --help` lists all
 commands and options:
+
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-windows-en-dark.gif">
+  <img src="docs/demo-windows-en-light.gif" width="640" alt="ai-dns enable, check and disable in Windows Terminal">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-linux-en-dark.gif">
+  <img src="docs/demo-linux-en-light.gif" width="640" alt="ai-dns enable, check and disable on Linux">
+</picture>
+
+</div>
 
 | Command | What it does |
 |---|---|
