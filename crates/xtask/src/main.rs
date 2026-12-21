@@ -260,17 +260,30 @@ fn keygen() -> Result<(), String> {
 fn keygen_backup(file: Option<&String>) -> Result<(), String> {
     let file = file.ok_or("usage: cargo run -p xtask -- keygen-backup <file>")?;
     let path = Path::new(file);
+    if path.exists() {
+        return Err(format!(
+            "{} already exists; it is never overwritten",
+            path.display()
+        ));
+    }
     let seed = new_seed()?;
     write_new_key(path, &seal_seed(&seed, &ask_new_password()?, KEY_LOG_N)?)?;
     let public = B64.encode(SigningKey::from_bytes(&seed).verifying_key().to_bytes());
     let list = signing_keys_path();
-    let mut keys = fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
-    if !keys.ends_with('\n') {
+    let added = fs::read_to_string(&list).and_then(|mut keys| {
+        if !keys.ends_with('\n') {
+            keys.push('\n');
+        }
+        keys.push_str(&public);
         keys.push('\n');
+        fs::write(&list, keys)
+    });
+    if let Err(e) = added {
+        return Err(format!(
+            "backup key written to {}, but catalog/signing-keys.txt could not be updated ({e}); add this line to it by hand: {public}",
+            path.display()
+        ));
     }
-    keys.push_str(&public);
-    keys.push('\n');
-    fs::write(&list, keys).map_err(|e| format!("{}: {e}", list.display()))?;
     println!(
         "Backup key written to {}; its public key {public} was added to catalog/signing-keys.txt.",
         path.display()
