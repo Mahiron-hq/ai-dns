@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "ai-dns"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "aidns-core",
  "aidns-probe",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "aidns-core"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "aidns-probe"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "aidns-core",
  "base64",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "aidns-system"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "aidns-core",
  "getrandom 0.4.4",
@@ -5238,7 +5238,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "aidns-core",
  "base64",

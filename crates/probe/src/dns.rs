@@ -127,13 +127,12 @@ async fn udp_batch(config: &Config, queries: &[(usize, &DnsQuery)]) -> Vec<(usiz
             if left.is_zero() {
                 break;
             }
-            let (length, from) = match timeout(left, socket.recv_from(&mut buffer)).await {
-                Ok(Ok(packet)) => packet,
-                // Winsock reports ICMP Port Unreachable for a previous datagram
-                // on this shared socket. Other servers can still reply.
-                #[cfg(windows)]
-                Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
-                _ => break,
+            let Ok(received) = timeout(left, socket.recv_from(&mut buffer)).await else {
+                break;
+            };
+            // On Windows one unreachable server makes the shared socket report an error.
+            let Ok((length, from)) = received else {
+                continue;
             };
             if from.port() != config.dns_port {
                 continue;

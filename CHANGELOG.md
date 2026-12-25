@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.1] - 2026-12-26
+
+### Fixed
+
+- Windows: one unreachable DNS server no longer stops the replies of the other servers from being
+  read, so working servers are not reported as dead. Found and fixed by
+  [Zortran](https://github.com/Zortran) ([#8](https://github.com/Mahiron-hq/ai-dns/pull/8)).
+
 ## [2.1.0] - 2026-12-21
 
 ### Added
@@ -305,6 +313,7 @@ Linux version in 2.0 is written from scratch, building on the experience of that
 Machines enabled by earlier versions can be rolled back by 0.9.0: the backup format is read as
 before. IPv6 that earlier versions left disabled is reported, and `-EnableIPv6` turns it back on.
 
+[2.1.1]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v2.1.1
 [2.1.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v2.1.0
 [2.0.0]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v2.0.0
 [1.0.1]: https://github.com/Mahiron-hq/ai-dns/releases/tag/v1.0.1
