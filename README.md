@@ -121,19 +121,19 @@ AI-сервисами, открытую страницу достаточно о
 не так, жёлтая – идёт работа. Щелчок открывает окно, а в меню по правой кнопке можно включить или
 выключить, проверить сайты, остановить начатое, отключить автопроверку и выйти.
 
-**Выход** из меню закрывает значок и окно и **выключает AI-DNS**: когда программы нет ни возле
-часов, ни на панели задач, она ничего не делает. Это можно отключить настройкой «Выключать AI-DNS
-при выходе», тогда настройки DNS останутся. Если AI-DNS включён, автозапуск выключен, а
-компьютер перезагрузили, AI-DNS выключится при следующем входе в систему (только в установленной
-версии; распакованная из архива копия этого не умеет и предупреждает об этом в настройках).
+**Выход** из меню закрывает значок и окно и **выключает AI-DNS**: когда программы нет ни в трее, ни
+на панели задач, она ничего не делает. Это можно отключить настройкой «Выключать AI-DNS при выходе»,
+тогда настройки DNS останутся. Если AI-DNS включён, автозапуск выключен, а компьютер перезагрузили,
+AI-DNS выключится при следующем входе в систему (только в установленной версии; распакованная из
+архива копия этого не умеет и предупреждает об этом в настройках).
 
 Переключатель **«Запускать вместе с Windows»** возвращает значок при каждом входе в систему без
 запроса прав. Он доступен только в версии, установленной установщиком: в обычной папке другая
 программа могла бы подменить файл и получить права администратора.
 
-**Настройки** – одна страница: режим каждого сервиса («нужен обязательно», «по возможности»,
-«не нужен»), запуск и окно (автозапуск, что делать при сворачивании – оставить на панели задач или
-убрать к часам, выключение при выходе), автопроверка, язык и помощь. Внизу свёрнут раздел
+**Настройки** – одна страница: режим каждого сервиса («нужен обязательно», «по возможности», «не
+нужен»), запуск и окно (автозапуск, что делать при сворачивании – оставить на панели задач или
+скрыть в трей, выключение при выходе), автопроверка, язык и помощь. Внизу свёрнут раздел
 «Дополнительно»: режим применения, что менять в системе, записи `hosts`, свои домены и серверы,
 исключённые адреса, закреплённый провайдер, папка логов и перенос настроек из 1.x.
 
@@ -232,7 +232,7 @@ AI-DNS не трогает DNS адаптеров и направляет чер
 
 ### Переход с 1.x
 
-Ставьте 2.0 поверх. Окно покажет, что включён AI-DNS 1.x: при первом включении или выключении
+Ставьте 2.x поверх. Окно покажет, что включён AI-DNS 1.x: при первом включении или выключении
 программа примет изменения 1.x под свой учёт, и «Выключить» вернёт и их. Настройки 1.x переносятся
 в «Дополнительно» → «Перенос настроек из AI-DNS 1.x». Старую папку 1.x после этого можно удалить.
 
@@ -387,10 +387,10 @@ It works only in the version put in place by the installer: in an ordinary folde
 could replace the file and get administrator rights.
 
 **Settings** are one page: the mode of each service (required, preferred, not checked), start and
-window (autostart, whether minimizing keeps the window on the taskbar or hides it next to the
-clock, turning off on quit), automatic checks, language and help. The "Advanced" section at the
-bottom is folded: apply mode, what to change in the system, `hosts` entries, your own domains and
-servers, excluded addresses, a pinned provider, the log folder and import of 1.x settings.
+window (autostart, whether minimizing keeps the window on the taskbar or hides it to the tray,
+turning off on quit), automatic checks, language and help. The "Advanced" section at the bottom is
+folded: apply mode, what to change in the system, `hosts` entries, your own domains and servers,
+excluded addresses, a pinned provider, the log folder and import of 1.x settings.
 
 **Automatic checks** are off until you switch them on, and run only while AI-DNS is on. On Windows
 the icon runs them: after it starts, every few hours and once after a VPN is turned off. No window
@@ -488,7 +488,7 @@ reported too.
 
 ### Moving from 1.x
 
-Install 2.0 over it. The window shows that AI-DNS 1.x is on: the first "Turn on" or "Turn off"
+Install 2.x over it. The window shows that AI-DNS 1.x is on: the first "Turn on" or "Turn off"
 takes the 1.x changes into the program's own record, and "Turn off" reverts them as well. 1.x
 settings can be imported in "Advanced" → "Settings of AI-DNS 1.x". The old 1.x folder can then be
 deleted.

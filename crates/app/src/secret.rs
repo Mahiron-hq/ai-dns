@@ -1,4 +1,4 @@
-//! The hidden greeting's picture: a lossless WebP kept encrypted inside the binary.
+//! An encrypted WebP asset built into the binary.
 
 use std::io::Cursor;
 
@@ -6,7 +6,7 @@ use image_webp::WebPDecoder;
 
 const ASSET: &[u8] = include_bytes!("../assets/cat.bin");
 
-/// Set at build time; builds without it show no picture.
+/// Set at build time.
 const KEY: Option<&str> = option_env!("AIDNS_SECRET_KEY");
 
 fn key() -> Option<[u8; 32]> {

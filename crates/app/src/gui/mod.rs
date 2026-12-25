@@ -89,7 +89,7 @@ enum Screen {
     Settings,
 }
 
-/// The hidden picture: decoded once in the background; a failure is not retried.
+/// Decoded once in the background; a failure is not retried.
 pub(super) enum Cat {
     Unread,
     Decoding(std::sync::mpsc::Receiver<Option<(u32, u32, Vec<u8>)>>),

@@ -4,8 +4,8 @@
 //! keygen-backup <file>  creates the offline backup signing key and adds it to catalog/signing-keys.txt
 //! protect-key   puts a password on an older catalog signing key file
 //! sign-catalog [key file]  validates and signs catalog/providers.json and copies it for AI-DNS 1.x
-//! secret-keygen creates the key of the hidden picture in %USERPROFILE%\.ai-dns (or ~/.ai-dns) once
-//! encrypt-picture <file.webp>  encrypts the hidden picture into crates/app/assets/cat.bin
+//! secret-keygen creates the asset key in %USERPROFILE%\.ai-dns (or ~/.ai-dns) once
+//! encrypt-picture <file.webp>  encrypts a picture into crates/app/assets/cat.bin
 //! dist          builds the release files for this system into dist/ with SHA256SUMS.txt
 
 use std::fs;

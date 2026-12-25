@@ -167,11 +167,11 @@ mod tests {
     #[test]
     fn archives_and_anonymizes() {
         assert_eq!(
-            anonymize("PC-LEV said LEV", &["PC-LEV".into(), "x".into()]),
-            "<redacted> said LEV"
+            anonymize("PC-DEMO said DEMO", &["PC-DEMO".into(), "x".into()]),
+            "<redacted> said DEMO"
         );
         assert_eq!(
-            anonymize("C:\\Users\\lev\\x, LEV, Lev", &["Lev".into()]),
+            anonymize("C:\\Users\\demo\\x, DEMO, Demo", &["Demo".into()]),
             "C:\\Users\\<redacted>\\x, <redacted>, <redacted>"
         );
         assert_eq!(

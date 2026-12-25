@@ -22,10 +22,7 @@ All notable changes to this project are documented here. The format follows
   adapters where IPv6 is turned off.
 - The signed provider list carries a serial number and an expiry date; AI-DNS refuses a list
   older than one it has already seen and a list that has expired.
-- The provider list may also be signed with an offline backup key; the signing key file is
-  protected by a password.
-- Weekly CI run, Dependabot, an advisory check (`cargo audit`) and a check with the minimum Rust
-  version; release builds start only after CI has passed for the same commit.
+- The provider list may also be signed with an offline backup key.
 - Window animations: screens slide, the state sign and texts blend into the new state, the check
   mark draws itself, buttons light up and sink when pressed, messages, cards and sections slide
   open and closed, the main button and the progress blend into each other, the knob of a switch
@@ -57,8 +54,6 @@ All notable changes to this project are documented here. The format follows
 - While AI-DNS is off, a service that answers through an unfamiliar address is shown as "the site
   answers" instead of "works through the proxy".
 - Muted text and control outlines have more contrast.
-- The hidden picture is 2048 px, decoded in the background, and encrypted with XChaCha20-Poly1305;
-  its key is no longer in the repository.
 - Windows folders come from the system instead of environment variables.
 - Setup refuses to replace a newer installed version and asks before closing a running AI-DNS.
   The uninstaller lives in an `uninstall` folder with an "Uninstall AI-DNS" shortcut; it asks
@@ -179,9 +174,6 @@ Linux version in 2.0 is written from scratch, building on the experience of that
   which cannot be checked from outside.
 - DNS-over-HTTPS servers that speak only HTTP/2 are understood.
 - Servers that do not answer are no longer asked about every site, which shortens the search.
-- Five clicks on the version open a modal greeting with the cat picture on the left and a blurred
-  window behind. The picture has a transparent background and is stored as an encrypted lossless
-  WebP.
 - New exit codes: 4 another run is in progress, 5 interrupted, 6 cancelled.
 
 ### Fixed

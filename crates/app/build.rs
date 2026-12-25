@@ -1,5 +1,4 @@
-/// The key of the hidden picture: the AIDNS_SECRET_KEY variable in CI, a file outside the
-/// repository on a developer's computer. Without it the picture is left out.
+/// Key of the encrypted asset, from the environment or a local file.
 fn secret_key() {
     println!("cargo:rerun-if-env-changed=AIDNS_SECRET_KEY");
     let file = std::env::var_os("USERPROFILE")

@@ -20,8 +20,7 @@
   `Network`, у которых есть подделки для тестов. Новая логика приходит с тестами; покрытие
   `crates/core` держится около 100% строк.
 - Любое изменение системы сначала записывается в `ledger.json`, и у него есть откат.
-- Комментарии на английском и только там, где без них непонятно. Длинное тире (U+2014) не
-  используется нигде.
+- Комментарии на английском.
 
 Pull request лучше начать с issue, чтобы обсудить идею до работы.
 
@@ -45,7 +44,6 @@ Thank you for wanting to help. The most useful contributions are:
   `Platform` and `Network`, which have fakes for tests. New logic comes with tests; line coverage of
   `crates/core` is kept near 100%.
 - Every system change is recorded in `ledger.json` first and has a rollback.
-- Comments are in English and only where the code is not clear without them. The em dash (U+2014)
-  is not used anywhere.
+- Comments are in English.
 
 Please start a pull request with an issue, so the idea can be discussed before the work.
