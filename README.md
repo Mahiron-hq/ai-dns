@@ -38,6 +38,8 @@ ChatGPT, Claude и Gemini видят регион прокси, а не ваш. 
 который сервер действительно выдаёт, и включает лучший. Всё, что программа меняет, она записывает и
 при выключении возвращает именно это, не трогая того, что сделали вы или другие программы.
 
+Новости и планы – в [Telegram-канале](https://t.me/mahiron_hq).
+
 > **Перед началом.** Выбранный smart DNS видит домены сервисов, которые через него идут. DNS меняет
 > регион, который видит сервис, но не ваш аккаунт: заблокированный аккаунт останется
 > заблокированным. Если провайдер сбрасывает соединения по имени сайта (фильтрация ТСПУ), DNS не
@@ -291,6 +293,8 @@ and they come and go. AI-DNS checks every known server in about a minute, opens 
 through the proxy that the server really returns, and turns the best one on. It records every
 change it makes and, when turned off, reverts exactly those, leaving alone what you or other
 programs changed.
+
+News and plans are posted in the [Telegram channel](https://t.me/mahiron_hq) (in Russian).
 
 > **Before you start.** The chosen smart DNS sees the domains of the services routed through it.
 > DNS changes the region a service sees, not your account: a blocked account stays blocked. If
