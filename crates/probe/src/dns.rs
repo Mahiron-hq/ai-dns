@@ -127,8 +127,13 @@ async fn udp_batch(config: &Config, queries: &[(usize, &DnsQuery)]) -> Vec<(usiz
             if left.is_zero() {
                 break;
             }
-            let Ok(Ok((length, from))) = timeout(left, socket.recv_from(&mut buffer)).await else {
-                break;
+            let (length, from) = match timeout(left, socket.recv_from(&mut buffer)).await {
+                Ok(Ok(packet)) => packet,
+                // Winsock reports ICMP Port Unreachable for a previous datagram
+                // on this shared socket. Other servers can still reply.
+                #[cfg(windows)]
+                Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                _ => break,
             };
             if from.port() != config.dns_port {
                 continue;
@@ -326,6 +331,23 @@ mod tests {
 
     fn q(server: SocketAddr, name: &str) -> DnsQuery {
         DnsQuery::udp(server.ip(), name)
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn udp_reset_from_one_server_does_not_hide_other_replies() {
+        let server = dns_server().await;
+        let mut config = test_config(server.port());
+        config.dns_attempts = 1;
+        // Only 127.0.0.1 is listening. The closed port on 127.0.0.2 triggers
+        // WSAECONNRESET before the local DNS task gets to send its reply.
+        let queries = [
+            DnsQuery::udp(Ipv4Addr::new(127, 0, 0, 2).into(), "ok.test"),
+            q(server, "ok.test"),
+        ];
+        let results = run(&config, &queries).await;
+        assert_eq!(results[0].error, ProbeError::Timeout);
+        assert!(results[1].ok(), "{:?}", results[1]);
     }
 
     #[test]
